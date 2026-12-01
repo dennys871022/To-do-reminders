@@ -1492,7 +1492,23 @@ def render_hours_tab():
                 df = pd.read_csv(_io.StringIO(pasted), sep=sep, dtype=str)
         except Exception as e:
             st.error(f"讀不懂這份資料：{e}")
-        if df is not None and not df.empty:
+        if df is not None and not df.empty and work_hours.is_uniwork_attendance(df):
+            st.success("偵測到 uniwork「匯出出勤資料」檔，依打卡時間自動計算工時"
+                       "（8:00~17:00 為 8 小時；6 點多到加 1 小時；17:00 後的加班四捨五入到整小時）。")
+            recs, prev, problems = work_hours.parse_uniwork_attendance(df, [(wid, n) for wid, n, _w in workers])
+            if prev:
+                st.dataframe(pd.DataFrame(prev), width="stretch", hide_index=True)
+            if problems:
+                with st.expander(f"⚠️ 需要留意（{len(problems)} 項）", expanded=True):
+                    st.write("\n".join(f"・{x}" for x in problems[:60]))
+            st.caption("只計算上下班都有打卡的日子；排休、缺勤、還沒下班的不會匯入。")
+            if recs and st.button(f"確認匯入 {len(recs)} 筆工時", key="imp_uniwork_go"):
+                with st.spinner("寫入中…"):
+                    n_new, n_upd = data_store.upsert_workhours(recs, source="uniwork")
+                _audit("匯入工時（uniwork）", f"{len(recs)} 筆", f"新增 {n_new}、覆蓋 {n_upd}")
+                _flash(f"✅ 已匯入工時：新增 {n_new} 筆、覆蓋 {n_upd} 筆")
+                st.rerun()
+        elif df is not None and not df.empty:
             cols = [str(c) for c in df.columns]
             df.columns = cols
             st.dataframe(df.head(8), width="stretch", hide_index=True)

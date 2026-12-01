@@ -234,3 +234,81 @@ def rows_from_table(df, date_col, id_col, hours_cols, fixed_date=None, valid_ids
         key = (d.isoformat(), wid)
         acc[key] = acc.get(key, 0) + sum(vals)
     return [(k[0], k[1], _num(v)) for k, v in acc.items()], skipped
+
+
+# ---------------------------------------------------------------------------
+# uniwork「匯出出勤資料」專用：打卡時間 → 工時
+# 規則（使用者確認）：正常班 8:00~17:00（12:00~13:00 午休）＝8 小時；
+#   早上 7 點前（6 點多）到＝早上加班 1 小時（來開門）；其餘提早到不算；
+#   下班超過 17:00 的部分算加班，四捨五入到整小時。
+# ---------------------------------------------------------------------------
+
+BASE_HOURS = 8
+NORMAL_END = 17 * 60
+EARLY_BEFORE = 7 * 60
+
+
+def _minutes(s):
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})", str(s or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def compute_hours(in_s, out_s):
+    """回傳 (工時或 None, 備註 list)。沒有上班或下班打卡 → None（還沒下班或漏打卡，不計）。"""
+    notes = []
+    t_in, t_out = _minutes(in_s), _minutes(out_s)
+    if t_in is None or t_out is None:
+        return None, notes
+    if "補登" in str(out_s):
+        notes.append("下班為系統補登")
+    if t_out < t_in:
+        notes.append("下班早於上班，請確認")
+        return None, notes
+    hours = BASE_HOURS
+    if t_in < EARLY_BEFORE:
+        hours += 1
+        notes.append("早上加班 1 小時")
+    if t_out > NORMAL_END:
+        hours += int((t_out - NORMAL_END) / 60 + 0.5)  # 四捨五入到整小時
+    return hours, notes
+
+
+def is_uniwork_attendance(df):
+    cols = {str(c) for c in df.columns}
+    return {"員工編號", "上班打卡時間", "下班打卡時間", "日期"} <= cols
+
+
+def parse_uniwork_attendance(df, workers):
+    """workers: [(工號, 姓名)]（代辦系統的移工名單）。先用工號對、對不到再用姓名對。
+    回傳 (records, preview_rows, problems)。
+    records=[(date_iso, 代辦系統工號, 工時)]；preview_rows 供畫面預覽；
+    problems=[說明]（對不到的人、需要確認的列）。"""
+    by_id = {w: (w, n) for w, n in workers}
+    by_name = {n: (w, n) for w, n in workers}
+    records, preview, problems, unknown = [], [], [], set()
+    for _, r in df.iterrows():
+        status = str(r.get("出勤狀態", "")).strip()
+        if status in ("排休", "缺勤"):
+            continue
+        d = parse_date(r["日期"])
+        if not d:
+            continue
+        site_id, name = str(r["員工編號"]).strip(), str(r.get("員工姓名", "")).strip()
+        hit = by_id.get(site_id) or by_name.get(name)
+        if not hit:
+            unknown.add(f"{site_id} {name}")
+            continue
+        h, notes = compute_hours(r.get("上班打卡時間"), r.get("下班打卡時間"))
+        if h is None:
+            continue
+        if status not in ("正常", ""):
+            notes.append(status)
+        records.append((d.isoformat(), hit[0], h))
+        preview.append({"日期": d.isoformat(), "工號": hit[0], "姓名": hit[1],
+                        "上班": r.get("上班打卡時間", ""), "下班": r.get("下班打卡時間", ""),
+                        "工時": h, "備註": "；".join(notes)})
+        if notes and any(k in "".join(notes) for k in ("補登", "請確認", "遲到")):
+            problems.append(f"{d.isoformat()} {hit[1]}：{'；'.join(notes)}")
+    for u in sorted(unknown):
+        problems.append(f"網站上的 {u} 不在移工名單內，已略過")
+    return records, preview, problems
