@@ -18,15 +18,33 @@ SYNC_TMP_DIR = "uniwork_sync_tmp"   # 和手動匯出的 uniwork_export_out 分�
 
 
 def _load_local_settings():
-    """在 Windows 電腦上執行時，沒有 GitHub Secrets，改讀同資料夾的檔案：
-    google_key.json（Google 服務帳號金鑰）、sheet_id.txt（試算表 ID）、discord_webhook.txt（選填，失敗通知）。"""
+    """在 Windows 電腦上執行時沒有 GitHub Secrets，改讀同資料夾的檔案（環境變數優先）：
+      1. secrets.txt：直接貼上 Streamlit Secrets 整段即可，程式自己轉換（需要 Python 3.11 以上）
+      2. 或 google_key.json（服務帳號金鑰）、sheet_id.txt（試算表 ID）、discord_webhook.txt（選填，失敗通知）"""
     here = os.path.dirname(os.path.abspath(__file__))
+
+    def path(name):
+        return os.path.join(here, name)
+
+    sp = path("secrets.txt")
+    if os.path.exists(sp):
+        try:
+            import json
+            import tomllib
+            with open(sp, "rb") as f:
+                data = tomllib.load(f)
+            if data.get("gcp_service_account") and not os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON"):
+                os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"] = json.dumps(dict(data["gcp_service_account"]))
+            for key in ("GOOGLE_SHEET_ID", "DISCORD_WEBHOOK_URL"):
+                if data.get(key) and not os.environ.get(key):
+                    os.environ[key] = str(data[key]).strip()
+        except Exception as e:
+            print(f"secrets.txt 讀取失敗（{type(e).__name__}），改用 google_key.json／sheet_id.txt")
     for env, fname in (("GOOGLE_SERVICE_ACCOUNT_JSON", "google_key.json"),
                        ("GOOGLE_SHEET_ID", "sheet_id.txt"),
                        ("DISCORD_WEBHOOK_URL", "discord_webhook.txt")):
-        p = os.path.join(here, fname)
-        if not os.environ.get(env) and os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
+        if not os.environ.get(env) and os.path.exists(path(fname)):
+            with open(path(fname), encoding="utf-8") as f:
                 os.environ[env] = f.read().strip()
 
 
