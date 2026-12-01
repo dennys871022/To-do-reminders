@@ -97,28 +97,11 @@ def process_month(month, path, workers):
             "records": records, "problems": problems}
 
 
-def build_success_message(results, workers, yesterday):
-    """同步成功的 Discord 訊息：各月寫入筆數＋昨天的出勤摘要。"""
-    names = {w: n for w, n in workers}
-    lines = ["✅ **uniwork 工時同步完成**"]
-    for r in results:
-        lines.append(f"・{r['month']}：新增 {r['new']}、更新 {r['upd']}、移除 {r['del']} 筆")
-    y = yesterday.isoformat()
-    ys = [(wid, h, t_in, t_out) for res in results for (d, wid, h, t_in, t_out) in res["records"] if d == y]
-    ys = list({x[0]: x for x in ys}.values())
-    if ys:
-        total = sum(x[1] for x in ys)
-        ot = sum(max(0, x[1] - 8) for x in ys)
-        lines.append(f"📅 昨天（{y}）出勤 {len(ys)} 人，總工時 {total:g} 小時，加班合計 {ot:g} 小時")
-        top = sorted((x for x in ys if x[1] > 8), key=lambda x: -x[1])
-        if top:
-            lines.append("加班：" + "、".join(f"{names.get(x[0], x[0])}＋{x[1] - 8:g}H" for x in top))
-    else:
-        lines.append(f"📅 昨天（{y}）沒有出勤紀錄（可能是假日，或下班打卡還沒同步）")
-    notes = [p for res in results for p in res["problems"] if p.startswith(y)]
-    if notes:
-        lines.append("⚠️ 昨天需留意：" + "；".join(n[len(y):].strip() for n in notes[:8]))
-    return "\n".join(lines)
+def build_success_message(results, today):
+    """同步成功的 Discord 訊息：只顯示同步日期與資料更新到哪一天，不含姓名與工時。"""
+    dates = [d for res in results for (d, *_rest) in res["records"]]
+    latest = max(dates) if dates else "（尚無打卡資料）"
+    return f"✅ {today.isoformat()} uniwork 工時已同步成功（資料更新至 {latest}）"
 
 
 def main():
@@ -153,7 +136,7 @@ def main():
     finally:
         shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
     if ok and results:
-        _discord(build_success_message(results, workers, today - timedelta(days=1)))
+        _discord(build_success_message(results, today))
     return 0 if ok else 1
 
 
