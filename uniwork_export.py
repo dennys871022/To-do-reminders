@@ -11,16 +11,16 @@ uniwork「匯出出勤資料」唯讀下載腳本 —— 資安設計：只能�
       - POST 只在「登入視窗」（按登入後）與「匯出視窗」（按匯出後）各放行一次，
         PUT / PATCH / DELETE 永遠封鎖；
       - 其餘一律中止並寫進報告。網站若改版導致被封鎖，腳本會直接失敗，不會硬做。
- 3. 帳密只從環境變數讀（UNIWORK_USER / UNIWORK_PASS），不印出、不寫檔；建議用「唯讀帳號」。
+ 3. 帳密第一次執行時由你輸入，存進 Windows「認證管理員」（也可改用環境變數 UNIWORK_USER / UNIWORK_PASS）；
+   不印出、不寫成檔案；建議用「唯讀帳號」。清除請執行 `python uniwork_export.py --forget`。
  4. 下載的檔案只存在本機 uniwork_export_out/，含移工個資，請勿上傳到公開 repo。
 
 用法（第一次請在自己電腦跑，`--headed` 可看著它操作）：
-    pip install playwright && playwright install chromium
-    set UNIWORK_USER=你的帳號      (Mac/Linux 用 export)
-    set UNIWORK_PASS=你的密碼
-    python uniwork_export.py --login-url <登入頁網址> --month 2026-12 --headed
+    pip install playwright keyring && playwright install chromium
+    python uniwork_export.py --month 2026-12 --headed     （第一次會問帳號、密碼、登入頁網址）
 """
 import argparse
+import getpass
 import os
 import re
 import sys
@@ -35,6 +35,54 @@ OUT_DIR = "uniwork_export_out"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PASSIVE_TYPES = {"script", "stylesheet", "font", "image", "media"}
 ALLOWED_CLICKS = {"login_submit", "select_month_tab", "export"}  # 腳本唯一會點的東西
+
+
+KEYRING_SERVICE = "uniwork_export"
+
+
+def _keyring():
+    try:
+        import keyring
+        return keyring
+    except Exception:
+        return None
+
+
+def get_credentials(login_url_arg):
+    """帳密取得順序：環境變數 → Windows 認證管理員（keyring）→ 現場詢問並存進認證管理員。
+    回傳 (帳號, 密碼, 登入頁網址)。密碼只存在 Windows「認證管理員」，不會寫成檔案。"""
+    kr = _keyring()
+    user, pw = os.environ.get("UNIWORK_USER"), os.environ.get("UNIWORK_PASS")
+    url = login_url_arg
+    if kr and not (user and pw):
+        user = kr.get_password(KEYRING_SERVICE, "user")
+        pw = kr.get_password(KEYRING_SERVICE, "pass")
+        url = url or kr.get_password(KEYRING_SERVICE, "login_url")
+    if not (user and pw) or not url:
+        print("第一次使用：請輸入 uniwork 登入資料（只存在這台電腦的 Windows 認證管理員）")
+        user = user or input("登入 Email：").strip()
+        pw = pw or getpass.getpass("密碼（輸入時畫面不會顯示，貼上後按 Enter）：")
+        url = url or input("登入頁網址（工務所登入那一頁）：").strip()
+        if kr:
+            kr.set_password(KEYRING_SERVICE, "user", user)
+            kr.set_password(KEYRING_SERVICE, "pass", pw)
+            kr.set_password(KEYRING_SERVICE, "login_url", url)
+            print("已存入 Windows 認證管理員，之後不用再輸入。")
+        else:
+            print("（沒有安裝 keyring，這次不會儲存；請執行 pip install keyring）")
+    return user, pw, url
+
+
+def forget_credentials():
+    kr = _keyring()
+    if not kr:
+        return print("沒有安裝 keyring，沒有可清除的資料。")
+    for k in ("user", "pass", "login_url"):
+        try:
+            kr.delete_password(KEYRING_SERVICE, k)
+        except Exception:
+            pass
+    print("已從 Windows 認證管理員清除 uniwork 帳密。")
 
 
 class Guard:
@@ -77,9 +125,7 @@ def click_allowed(locator, action):
 
 
 def run(login_url, month, headed):
-    user, pw = os.environ.get("UNIWORK_USER"), os.environ.get("UNIWORK_PASS")
-    if not user or not pw:
-        sys.exit("請先設定環境變數 UNIWORK_USER 與 UNIWORK_PASS")
+    user, pw, login_url = get_credentials(login_url)
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()
     report = []
@@ -148,9 +194,13 @@ def run(login_url, month, headed):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--login-url", required=True)
+    ap.add_argument("--login-url", default=None, help="登入頁網址；第一次會詢問並記住，之後可省略")
+    ap.add_argument("--forget", action="store_true", help="清除已存的帳密")
     ap.add_argument("--month", default=(date.today() - timedelta(days=1)).strftime("%Y-%m"),
                     help="要匯出的月份 YYYY-MM（預設＝昨天所在的月份）")
     ap.add_argument("--headed", action="store_true")
     a = ap.parse_args()
+    if a.forget:
+        forget_credentials()
+        sys.exit(0)
     sys.exit(0 if run(a.login_url, a.month, a.headed) else 1)
