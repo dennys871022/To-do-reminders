@@ -1413,8 +1413,7 @@ def render_hours_tab():
     if sec == "📋 每日工時":
         day = st.date_input("日期（預設昨天）", value=yesterday, key="hours_day")
         ds = day.isoformat()
-        h_map = {r["worker_id"]: r["hours"] for r in hours_all if str(r["date"]) == ds}
-        h_map = {str(k): v for k, v in h_map.items()}
+        day_recs = {str(r["worker_id"]): r for r in hours_all if str(r["date"]) == ds}
         r_map = {}
         for r in rewards_all:
             if str(r["date"]) == ds:
@@ -1422,16 +1421,19 @@ def render_hours_tab():
         absent = data_store.absent_workers_on(data_store.get_absences(), ds, ds)
         rows = []
         for wid, n, w in workers:
-            h = work_hours._num(h_map.get(wid))
-            rows.append({"工號": wid, "姓名": n, "實際工時（含加班）": h,
-                         "加班（工時−8）": (h - 8) if h is not None and h > 8 else (0 if h is not None else None),
-                         "獎勵時數": r_map.get(wid) or None,
+            rec = day_recs.get(wid)
+            h = work_hours._num(rec["hours"]) if rec else None
+            punch = f"{rec.get('in_time')} ~ {rec.get('out_time')}" if rec and rec.get("in_time") and rec.get("out_time") else ""
+            ot = (h - 8) if h is not None and h > 8 else 0
+            rows.append({"工號": wid, "姓名": n, "打卡": punch,
+                         "加班": f"＋{work_hours._num(ot)}H" if h is not None and ot else ("" if h is None else "－"),
+                         "實際工時": h, "獎勵時數": r_map.get(wid) or None,
                          "備註": "休假／回國" if w in absent else ("" if h is not None else "尚無工時")})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-        missing = [r["姓名"] for r in rows if r["實際工時（含加班）"] is None and r["備註"] == "尚無工時"]
+        missing = [r["姓名"] for r in rows if r["實際工時"] is None and r["備註"] == "尚無工時"]
         if missing:
             st.warning(f"{ds} 還沒有工時資料的移工：" + "、".join(missing) + "（請到「匯入工時」補上）")
-        st.caption("工時來源：移工網站（uniwork）匯出後在「匯入工時」上傳。加班＝工時超過 8 的部分，僅供參考。")
+        st.caption("工時來源：移工網站（uniwork）匯出後在「匯入工時」上傳。加班＝工時超過 8 的部分（含早上 6 點多到的 1 小時），和 uniwork 畫面上的「＋nH」一致。")
 
     elif sec == "🎁 獎勵時數登記":
         st.caption("對應工時單的「獎勵時數」列，該工項負責人登記。每人每天一筆；同一人同一天登記多筆，匯出時會加總。")

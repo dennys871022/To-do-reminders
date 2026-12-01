@@ -59,7 +59,7 @@ ABSENCE_HEADERS = ["id", "worker", "start_date", "end_date", "reason", "created_
 # 操作紀錄：誰、什麼時候、做了什麼（台灣時間存成字串，方便直接在試算表閱讀）
 AUDIT_HEADERS = ["time", "operator", "action", "target", "detail"]
 # 每人每天的實際工時（含加班，來自移工網站或匯入），key = date + worker_id
-WORKHOUR_HEADERS = ["date", "worker_id", "hours", "source", "updated_at"]
+WORKHOUR_HEADERS = ["date", "worker_id", "hours", "source", "updated_at", "in_time", "out_time"]
 # 獎勵時數：每人每天一筆（可多筆，匯出時加總）
 REWARD_HEADERS = ["id", "date", "worker_id", "hours", "reason", "created_by", "created_at"]
 ARCHIVE_SUFFIX = "_Archive"
@@ -802,7 +802,8 @@ def get_workhours():
 
 @_write_op
 def upsert_workhours(records, source="import"):
-    """records: [(date_iso, worker_id, hours)]。同一天同一工號已存在就覆蓋，否則新增。
+    """records: [(date_iso, worker_id, hours)] 或 [(date_iso, worker_id, hours, 上班打卡, 下班打卡)]。
+    同一天同一工號已存在就覆蓋，否則新增。
     全部合併成最多兩次寫入請求。回傳 (新增筆數, 更新筆數)。"""
     ws = _workhour_ws()
     values = ws.get_all_values()
@@ -812,11 +813,12 @@ def upsert_workhours(records, source="import"):
             index[(row[0], row[1])] = i
     now = _now_iso()
     updates, new_rows, seen = [], [], {}
-    for d, wid, h in records:
-        key = (str(d), str(wid))
-        seen[key] = h  # 同一批裡重複的以最後一筆為準
-    for key, h in seen.items():
-        row = [key[0], key[1], h, source, now]
+    for rec in records:
+        d, wid, h = rec[0], rec[1], rec[2]
+        t_in, t_out = (rec[3], rec[4]) if len(rec) >= 5 else ("", "")
+        seen[(str(d), str(wid))] = (h, t_in, t_out)  # 同一批裡重複的以最後一筆為準
+    for key, (h, t_in, t_out) in seen.items():
+        row = [key[0], key[1], h, source, now, t_in, t_out]
         if key in index:
             updates.append({"range": f"A{index[key]}", "values": [row]})
         else:

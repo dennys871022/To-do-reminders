@@ -303,7 +303,8 @@ def parse_uniwork_attendance(df, workers):
             continue
         if status not in ("正常", ""):
             notes.append(status)
-        records.append((d.isoformat(), hit[0], h))
+        records.append((d.isoformat(), hit[0], h, str(r.get("上班打卡時間", "")).strip(),
+                        str(r.get("下班打卡時間", "")).split("（")[0].strip()))
         preview.append({"日期": d.isoformat(), "工號": hit[0], "姓名": hit[1],
                         "上班": r.get("上班打卡時間", ""), "下班": r.get("下班打卡時間", ""),
                         "工時": h, "備註": "；".join(notes)})
