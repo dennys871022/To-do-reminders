@@ -102,6 +102,25 @@ def describe_post(request):
         return "（無法解析內容）"
 
 
+# 已從報告確認的「只改畫面狀態、不改資料」的 Livewire 動作與欄位；其餘 POST 一律只有 login／export 視窗各一次
+SAFE_CALLS = {"login", "switchView"}
+SAFE_UPDATES = {"email", "password", "exportMode", "exportMonth"}
+
+
+def livewire_parts(request):
+    """回傳 (calls 集合, updates 欄位集合)；不是 Livewire 格式回傳 None。"""
+    try:
+        import json
+        body = json.loads(request.post_data or "")
+        calls, ups = set(), set()
+        for c in body["components"]:
+            calls |= {x.get("method") for x in c.get("calls", [])}
+            ups |= set((c.get("updates") or {}).keys())
+        return calls, ups
+    except Exception:
+        return None
+
+
 class Guard:
     def __init__(self):
         self.window = None          # None / "login" / "export"
@@ -123,6 +142,11 @@ class Guard:
             return self._block(route, request, "非本站網域")
         if method in SAFE_METHODS:
             return route.continue_()
+        if method == "POST":
+            parts = livewire_parts(request)
+            if parts and (parts[0] or parts[1]) and parts[0] <= SAFE_CALLS and parts[1] <= SAFE_UPDATES:
+                self.posts.append(f"安全的畫面同步: {describe_post(request)}")
+                return route.continue_()
         if method == "POST" and self.window in ("login", "export") and (self.window, ) not in self.window_used:
             self.window_used.add((self.window,))
             self.posts.append(f"{self.window}: POST {request.url}　{describe_post(request)}")
@@ -175,19 +199,15 @@ def run(login_url, month, headed):
                 month_tab.first.wait_for(state="visible", timeout=10000)
             click_allowed(month_tab, "select_month_tab")
             ym = month.replace("-", "/")
-            target = None
-            for i in range(page.locator("input").count()):
-                el = page.locator("input").nth(i)
-                if re.fullmatch(r"\d{4}[/-]\d{2}", (el.input_value() or "").strip()):
-                    target = el
-                    break
-            if target is None:
+            target = page.locator("input.flatpickr-input[placeholder='YYYY/MM']").first
+            if target.count() == 0:
                 raise RuntimeError("找不到匯出區的「年/月」輸入框")
             if target.input_value().strip().replace("-", "/") != ym:
-                target.fill(ym)
-                target.press("Enter")
+                # 這個欄位是唯讀的月份選擇器（flatpickr），不能打字；用它自己的 setDate 設定，等同在選單點選該月
+                target.evaluate("(el, v) => { if (!el._flatpickr) throw new Error('no picker'); el._flatpickr.setDate(v, true); }", ym)
+                page.wait_for_timeout(800)
                 if target.input_value().strip().replace("-", "/") != ym:
-                    raise RuntimeError(f"無法把匯出月份改成 {ym}（輸入框可能是點選式，請改用 --month 當月或把畫面回報給 Claude）")
+                    raise RuntimeError(f"無法把匯出月份改成 {ym}（超出可選範圍？網站最多只能選到當月）")
 
             guard.open("export")
             with page.expect_download(timeout=60000) as dl:
