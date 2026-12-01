@@ -14,19 +14,48 @@ import uniwork_export
 import work_hours
 
 TZ = timezone(timedelta(hours=8))
+SYNC_TMP_DIR = "uniwork_sync_tmp"   # 和手動匯出的 uniwork_export_out 分開，避免互相刪到
+
+
+def _load_local_settings():
+    """在 Windows 電腦上執行時，沒有 GitHub Secrets，改讀同資料夾的檔案：
+    google_key.json（Google 服務帳號金鑰）、sheet_id.txt（試算表 ID）、discord_webhook.txt（選填，失敗通知）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for env, fname in (("GOOGLE_SERVICE_ACCOUNT_JSON", "google_key.json"),
+                       ("GOOGLE_SHEET_ID", "sheet_id.txt"),
+                       ("DISCORD_WEBHOOK_URL", "discord_webhook.txt")):
+        p = os.path.join(here, fname)
+        if not os.environ.get(env) and os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                os.environ[env] = f.read().strip()
+
+
+def _notify_failure(msg):
+    url = os.environ.get("DISCORD_WEBHOOK_URL")
+    if not url:
+        return
+    try:
+        import requests
+        requests.post(url, json={"content": f"⚠️ uniwork 工時自動同步失敗：{msg}"}, timeout=15)
+    except Exception:
+        pass
 
 
 def main():
+    _load_local_settings()
+    uniwork_export.OUT_DIR = SYNC_TMP_DIR
     yesterday = (datetime.now(TZ) - timedelta(days=1)).date()
     month = yesterday.strftime("%Y-%m")
     path = uniwork_export.run(None, month, headed=False)
     try:
         if not path:
             print("匯出失敗（細節見上方報告）")
+            _notify_failure("匯出失敗（可能密碼改了、網站改版或電腦沒網路）")
             return 1
         df = pd.read_excel(path, dtype=str).fillna("")
         if not work_hours.is_uniwork_attendance(df):
             print("匯出檔格式不符（欄位和預期不同），已停止，不寫入")
+            _notify_failure("匯出檔格式和預期不同，已停止寫入")
             return 1
         workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
         records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers)
@@ -37,7 +66,7 @@ def main():
         print(f"{month}：新增 {n_new} 筆、覆蓋 {n_upd} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
         return 0
     finally:
-        shutil.rmtree(uniwork_export.OUT_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
+        shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
 
 
 if __name__ == "__main__":
