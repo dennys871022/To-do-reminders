@@ -166,62 +166,83 @@ def click_allowed(locator, action):
     locator.first.click(timeout=15000)
 
 
-def run(login_url, month, headed):
-    """成功回傳下載檔路徑，失敗回傳 None。"""
+def _login(page, login_url, user, pw, tries=3):
+    """登入；偶爾網站慢或限流會停在登入頁，所以最多試 3 次、每次之間等幾秒。"""
+    last = None
+    for i in range(tries):
+        try:
+            page.goto(login_url, wait_until="domcontentloaded")
+            page.locator("input[type=email], input[name*=mail i], input[name*=user i], input[name*=account i]").first.fill(user)
+            page.locator("input[type=password]").first.fill(pw)
+            click_allowed(page.get_by_role("button", name=re.compile(r"^\s*登入\s*$")), "login_submit")
+            # 登入成功＝密碼欄消失（頁面換掉）；等久一點，不要只靠 networkidle
+            page.locator("input[type=password]").first.wait_for(state="detached", timeout=25000)
+            page.wait_for_load_state("networkidle", timeout=30000)
+            return
+        except Exception as e:
+            last = e
+            page.wait_for_timeout(5000 * (i + 1))
+    raise RuntimeError(f"登入失敗（試了 {tries} 次，請確認帳號密碼或登入頁網址）：{type(last).__name__}")
+
+
+def _export_month(page, guard, month, report):
+    page.goto(f"{PLACES_URL}?s=&e={date.today().isoformat()}&m={month}", wait_until="networkidle")
+    month_tab = page.get_by_text(re.compile(r"^\s*月份\s*$"))
+    if not (month_tab.count() and month_tab.first.is_visible()):
+        # 「匯出出勤資料」是摺疊區塊，要先點標題展開才看得到月份與匯出鈕
+        click_allowed(page.get_by_text(re.compile(r"^\s*匯出出勤資料\s*$")), "open_export_panel")
+        month_tab.first.wait_for(state="visible", timeout=10000)
+    click_allowed(month_tab, "select_month_tab")
+    ym = month.replace("-", "/")
+    target = page.locator("input.flatpickr-input[placeholder='YYYY/MM']").first
+    if target.count() == 0:
+        raise RuntimeError("找不到匯出區的「年/月」輸入框")
+    if target.input_value().strip().replace("-", "/") != ym:
+        # 這個欄位是唯讀的月份選擇器（flatpickr），不能打字；用它自己的 setDate 設定，等同在選單點選該月
+        target.evaluate("(el, v) => { if (!el._flatpickr) throw new Error('no picker'); el._flatpickr.setDate(v, true); }", ym)
+        page.wait_for_timeout(800)
+        if target.input_value().strip().replace("-", "/") != ym:
+            raise RuntimeError(f"無法把匯出月份改成 {ym}（超出可選範圍？網站最多只能選到當月）")
+    guard.open("export")
+    try:
+        with page.expect_download(timeout=60000) as dl:
+            click_allowed(page.get_by_text(re.compile(r"^\s*匯出\s*$")), "export")
+    finally:
+        guard.close()
+    d = dl.value
+    path = os.path.join(OUT_DIR, f"{month}_{d.suggested_filename}")
+    d.save_as(path)
+    report.append(f"下載完成：{path}")
+    return path
+
+
+def run_months(login_url, months, headed):
+    """登入一次，依序匯出多個月份。回傳 {月份: 檔案路徑 或 None}。"""
     user, pw, login_url = get_credentials(login_url)
-    saved = None
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()
     report = []
+    result = {m: None for m in months}
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not headed)
         ctx = browser.new_context(accept_downloads=True, viewport={"width": 1400, "height": 900})
         ctx.route("**/*", guard.handler)
         page = ctx.new_page()
         try:
-            # ① 登入
-            page.goto(login_url, wait_until="domcontentloaded")
-            page.locator("input[type=email], input[name*=mail i], input[name*=user i], input[name*=account i]").first.fill(user)
-            page.locator("input[type=password]").first.fill(pw)
-            click_allowed(page.get_by_role("button", name=re.compile(r"^\s*登入\s*$")), "login_submit")
-            page.wait_for_load_state("networkidle", timeout=30000)
-            if page.locator("input[type=password]").count():
-                raise RuntimeError("登入後仍在登入頁，請確認帳號密碼或登入頁網址")
-
-            # ② 進到移工出勤頁（純 GET）
-            page.goto(f"{PLACES_URL}?s=&e={date.today().isoformat()}&m={month}", wait_until="networkidle")
-
-            # ③ 匯出出勤資料：選「月份」、填年月、按「匯出」
-            month_tab = page.get_by_text(re.compile(r"^\s*月份\s*$"))
-            if not (month_tab.count() and month_tab.first.is_visible()):
-                # 「匯出出勤資料」是摺疊區塊，要先點標題展開才看得到月份與匯出鈕
-                click_allowed(page.get_by_text(re.compile(r"^\s*匯出出勤資料\s*$")), "open_export_panel")
-                month_tab.first.wait_for(state="visible", timeout=10000)
-            click_allowed(month_tab, "select_month_tab")
-            ym = month.replace("-", "/")
-            target = page.locator("input.flatpickr-input[placeholder='YYYY/MM']").first
-            if target.count() == 0:
-                raise RuntimeError("找不到匯出區的「年/月」輸入框")
-            if target.input_value().strip().replace("-", "/") != ym:
-                # 這個欄位是唯讀的月份選擇器（flatpickr），不能打字；用它自己的 setDate 設定，等同在選單點選該月
-                target.evaluate("(el, v) => { if (!el._flatpickr) throw new Error('no picker'); el._flatpickr.setDate(v, true); }", ym)
-                page.wait_for_timeout(800)
-                if target.input_value().strip().replace("-", "/") != ym:
-                    raise RuntimeError(f"無法把匯出月份改成 {ym}（超出可選範圍？網站最多只能選到當月）")
-
-            guard.open("export")
-            with page.expect_download(timeout=60000) as dl:
-                click_allowed(page.get_by_text(re.compile(r"^\s*匯出\s*$")), "export")
-            guard.close()
-            d = dl.value
-            path = os.path.join(OUT_DIR, f"{month}_{d.suggested_filename}")
-            d.save_as(path)
-            saved = path
-            report.append(f"下載完成：{path}")
+            _login(page, login_url, user, pw)
+            for m in months:
+                try:
+                    result[m] = _export_month(page, guard, m, report)
+                except Exception as e:  # 一個月失敗不影響下一個月
+                    report.append(f"失敗（{m}）：{e}")
+                    try:
+                        page.screenshot(path=os.path.join(OUT_DIR, f"failure_{m}.png"))  # 可能含人臉照片，勿外傳
+                    except Exception:
+                        pass
         except Exception as e:
             report.append(f"失敗：{e}")
             try:
-                page.screenshot(path=os.path.join(OUT_DIR, "failure.png"))  # 可能含人臉照片，勿外傳
+                page.screenshot(path=os.path.join(OUT_DIR, "failure.png"))
             except Exception:
                 pass
         finally:
@@ -233,7 +254,12 @@ def run(login_url, month, headed):
     text = "\n".join(report)
     open(os.path.join(OUT_DIR, "report.txt"), "w", encoding="utf-8").write(text)
     print(text)
-    return None if any(r.startswith("失敗") for r in report) else saved
+    return result
+
+
+def run(login_url, month, headed):
+    """單一月份：成功回傳下載檔路徑，失敗回傳 None。"""
+    return run_months(login_url, [month], headed)[month]
 
 
 if __name__ == "__main__":

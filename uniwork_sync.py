@@ -78,9 +78,8 @@ def months_to_sync(today):
     return [cur]
 
 
-def sync_one_month(month, workers):
-    """成功回傳 dict（含寫入筆數與全部紀錄），失敗回傳 None。"""
-    path = uniwork_export.run(None, month, headed=False)
+def process_month(month, path, workers):
+    """把已下載的匯出檔寫進試算表。成功回傳 dict，失敗回傳 None。"""
     if not path:
         print(f"{month} 匯出失敗（細節見上方報告）")
         _notify_failure(f"{month} 匯出失敗（可能密碼改了、網站改版或電腦沒網路）")
@@ -130,9 +129,15 @@ def main():
     ok = True
     results = []
     try:
-        for month in months_to_sync(today):
+        months = months_to_sync(today)
+        try:
+            paths = uniwork_export.run_months(None, months, headed=False)  # 登入一次、依序匯出
+        except Exception as e:
+            paths = {m: None for m in months}
+            print(f"匯出階段發生錯誤：{type(e).__name__}" + ("" if os.environ.get("GITHUB_ACTIONS") else f": {e}"))
+        for month in months:
             try:
-                res = sync_one_month(month, workers)
+                res = process_month(month, paths.get(month), workers)
                 if res:
                     results.append(res)
                 else:
