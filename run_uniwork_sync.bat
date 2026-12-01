@@ -1,5 +1,7 @@
 @echo off
-rem 每天由 Windows 工作排程器執行：抓 uniwork 昨天的出勤 -> 寫進 Google 試算表 WorkHours
+rem Daily job run by Windows Task Scheduler (keep this file ASCII-only).
 cd /d "%~dp0"
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
 echo ===== %date% %time% ===== >> sync_log.txt
 python uniwork_sync.py >> sync_log.txt 2>&1
