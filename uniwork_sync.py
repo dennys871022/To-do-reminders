@@ -53,15 +53,20 @@ def _load_local_settings():
                 os.environ[env] = f.read().strip()
 
 
-def _notify_failure(msg):
+def _discord(text):
+    """傳到 Discord（沒設定 webhook 就略過；失敗不影響同步）。"""
     url = os.environ.get("DISCORD_WEBHOOK_URL")
     if not url:
         return
     try:
         import requests
-        requests.post(url, json={"content": f"⚠️ uniwork 工時自動同步失敗：{msg}"}, timeout=15)
+        requests.post(url, json={"content": text[:1900], "allowed_mentions": {"parse": []}}, timeout=15)
     except Exception:
         pass
+
+
+def _notify_failure(msg):
+    _discord(f"⚠️ uniwork 工時自動同步失敗：{msg}")
 
 
 def months_to_sync(today):
@@ -74,21 +79,47 @@ def months_to_sync(today):
 
 
 def sync_one_month(month, workers):
+    """成功回傳 dict（含寫入筆數與全部紀錄），失敗回傳 None。"""
     path = uniwork_export.run(None, month, headed=False)
     if not path:
         print(f"{month} 匯出失敗（細節見上方報告）")
         _notify_failure(f"{month} 匯出失敗（可能密碼改了、網站改版或電腦沒網路）")
-        return False
+        return None
     df = pd.read_excel(path, dtype=str).fillna("")
     if not work_hours.is_uniwork_attendance(df):
         print(f"{month} 匯出檔格式不符（欄位和預期不同），已停止，不寫入")
         _notify_failure(f"{month} 匯出檔格式和預期不同，已停止寫入")
-        return False
+        return None
     records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers)
     # 以最新匯出檔為準：覆蓋舊值，並移除最新檔案已不存在的舊列
     n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month)
     print(f"{month}：新增 {n_new}、覆蓋 {n_upd}、移除 {n_del} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
-    return True
+    return {"month": month, "new": n_new, "upd": n_upd, "del": n_del,
+            "records": records, "problems": problems}
+
+
+def build_success_message(results, workers, yesterday):
+    """同步成功的 Discord 訊息：各月寫入筆數＋昨天的出勤摘要。"""
+    names = {w: n for w, n in workers}
+    lines = ["✅ **uniwork 工時同步完成**"]
+    for r in results:
+        lines.append(f"・{r['month']}：新增 {r['new']}、更新 {r['upd']}、移除 {r['del']} 筆")
+    y = yesterday.isoformat()
+    ys = [(wid, h, t_in, t_out) for res in results for (d, wid, h, t_in, t_out) in res["records"] if d == y]
+    ys = list({x[0]: x for x in ys}.values())
+    if ys:
+        total = sum(x[1] for x in ys)
+        ot = sum(max(0, x[1] - 8) for x in ys)
+        lines.append(f"📅 昨天（{y}）出勤 {len(ys)} 人，總工時 {total:g} 小時，加班合計 {ot:g} 小時")
+        top = sorted((x for x in ys if x[1] > 8), key=lambda x: -x[1])
+        if top:
+            lines.append("加班：" + "、".join(f"{names.get(x[0], x[0])}＋{x[1] - 8:g}H" for x in top))
+    else:
+        lines.append(f"📅 昨天（{y}）沒有出勤紀錄（可能是假日，或下班打卡還沒同步）")
+    notes = [p for res in results for p in res["problems"] if p.startswith(y)]
+    if notes:
+        lines.append("⚠️ 昨天需留意：" + "；".join(n[len(y):].strip() for n in notes[:8]))
+    return "\n".join(lines)
 
 
 def main():
@@ -97,10 +128,15 @@ def main():
     today = datetime.now(TZ).date()
     workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
     ok = True
+    results = []
     try:
         for month in months_to_sync(today):
             try:
-                ok = sync_one_month(month, workers) and ok
+                res = sync_one_month(month, workers)
+                if res:
+                    results.append(res)
+                else:
+                    ok = False
             except Exception as e:  # 一個月失敗不影響另一個月
                 if os.environ.get("GITHUB_ACTIONS"):
                     print(f"{month} 發生錯誤：{type(e).__name__}")  # 公開日誌只印類型
@@ -111,6 +147,8 @@ def main():
                 ok = False
     finally:
         shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
+    if ok and results:
+        _discord(build_success_message(results, workers, today - timedelta(days=1)))
     return 0 if ok else 1
 
 
