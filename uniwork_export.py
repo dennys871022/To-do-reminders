@@ -85,6 +85,23 @@ def forget_credentials():
     print("已從 Windows 認證管理員清除 uniwork 帳密。")
 
 
+def describe_post(request):
+    """Livewire 的所有操作都走同一個 /livewire/update，網址分不出差別；
+    這裡把內容裡「呼叫了哪些方法、更新了哪些欄位」摘要出來寫進報告（不含密碼、不含 token），
+    之後就能改成只放行確切的方法名稱。"""
+    try:
+        import json
+        body = json.loads(request.post_data or "{}")
+        out = []
+        for c in body.get("components", []):
+            calls = [x.get("method") for x in c.get("calls", [])]
+            ups = [k for k in (c.get("updates") or {}).keys()]
+            out.append(f"calls={calls} updates={ups[:6]}")
+        return "；".join(out) or "（無 components）"
+    except Exception:
+        return "（無法解析內容）"
+
+
 class Guard:
     def __init__(self):
         self.window = None          # None / "login" / "export"
@@ -108,12 +125,13 @@ class Guard:
             return route.continue_()
         if method == "POST" and self.window in ("login", "export") and (self.window, ) not in self.window_used:
             self.window_used.add((self.window,))
-            self.posts.append(f"{self.window}: POST {request.url}")
+            self.posts.append(f"{self.window}: POST {request.url}　{describe_post(request)}")
             return route.continue_()
         return self._block(route, request, f"禁止的 {method}")
 
     def _block(self, route, request, why):
-        self.blocked.append(f"{request.method} {request.url}（{why}）")
+        extra = describe_post(request) if request.method.upper() == "POST" else ""
+        self.blocked.append(f"{request.method} {request.url}（{why}）{extra}")
         route.abort()
 
 
