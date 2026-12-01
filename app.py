@@ -22,6 +22,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 import data_store
+import work_hours
 import urgency
 import discord_notify
 
@@ -1363,6 +1364,194 @@ def _safe_date(value):
         return None
 
 
+# ====================================================================
+# ⏱️ 工時：昨日工時、匯入、獎勵時數登記、匯出工時單
+# ====================================================================
+
+def _worker_table():
+    """[(工號, 姓名, 原始選項字串)]，順序同移工名單。"""
+    return [(data_store.worker_id_of(w), data_store.worker_name_of(w), w) for w in data_store.get_options("worker")]
+
+
+def _month_notes(year, month, workers):
+    """每人每天的備註：休假／回國（來自休假登記）＋獎勵原因。回傳 {(日期, 工號): 文字}。"""
+    import calendar
+    ndays = calendar.monthrange(year, month)[1]
+    name_to_id = {w: data_store.worker_id_of(w) for _i, _n, w in workers}
+    notes = {}
+    for a in data_store.get_absences():
+        wid = name_to_id.get(a["worker"])
+        if not wid:
+            continue
+        for d in range(1, ndays + 1):
+            ds = date(year, month, d).isoformat()
+            try:
+                if data_store.absence_hits(a, ds, ds):
+                    notes[(ds, wid)] = work_hours.absence_note(a)
+            except (ValueError, TypeError):
+                continue
+    for r in data_store.get_rewards():
+        reason = str(r.get("reason", "")).strip()
+        if reason:
+            key = (str(r["date"]), str(r["worker_id"]))
+            notes[key] = (notes[key] + "；" if key in notes else "") + f"獎勵：{reason}"
+    return notes
+
+
+def render_hours_tab():
+    st.subheader("⏱️ 移工工時與獎勵時數")
+    workers = _worker_table()
+    ids = {wid for wid, _n, _w in workers}
+    name_of = {wid: n for wid, n, _w in workers}
+    yesterday = datetime_now_taipei_date() - timedelta(days=1)
+    hours_all = data_store.get_workhours()
+    rewards_all = data_store.get_rewards()
+
+    sec = st.radio("功能", ["📋 每日工時", "🎁 獎勵時數登記", "📥 匯入工時", "📤 匯出工時單"],
+                   horizontal=True, label_visibility="collapsed", key="hours_section")
+
+    if sec == "📋 每日工時":
+        day = st.date_input("日期（預設昨天）", value=yesterday, key="hours_day")
+        ds = day.isoformat()
+        h_map = {r["worker_id"]: r["hours"] for r in hours_all if str(r["date"]) == ds}
+        h_map = {str(k): v for k, v in h_map.items()}
+        r_map = {}
+        for r in rewards_all:
+            if str(r["date"]) == ds:
+                r_map[str(r["worker_id"])] = r_map.get(str(r["worker_id"]), 0) + (work_hours._num(r["hours"]) or 0)
+        absent = data_store.absent_workers_on(data_store.get_absences(), ds, ds)
+        rows = []
+        for wid, n, w in workers:
+            h = work_hours._num(h_map.get(wid))
+            rows.append({"工號": wid, "姓名": n, "實際工時（含加班）": h,
+                         "加班（工時−8）": (h - 8) if h is not None and h > 8 else (0 if h is not None else None),
+                         "獎勵時數": r_map.get(wid) or None,
+                         "備註": "休假／回國" if w in absent else ("" if h is not None else "尚無工時")})
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        missing = [r["姓名"] for r in rows if r["實際工時（含加班）"] is None and r["備註"] == "尚無工時"]
+        if missing:
+            st.warning(f"{ds} 還沒有工時資料的移工：" + "、".join(missing) + "（請到「匯入工時」補上）")
+        st.caption("工時來源：移工網站（uniwork）匯出後在「匯入工時」上傳。加班＝工時超過 8 的部分，僅供參考。")
+
+    elif sec == "🎁 獎勵時數登記":
+        st.caption("對應工時單的「獎勵時數」列，該工項負責人登記。每人每天一筆；同一人同一天登記多筆，匯出時會加總。")
+        with st.form("reward_form", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            r_day = c1.date_input("日期", value=yesterday, key="reward_day")
+            r_hours = c2.number_input("獎勵時數", min_value=0.5, max_value=24.0, value=1.0, step=0.5, key="reward_hours")
+            picked = st.multiselect("移工（可多選，每人各記一筆）", [w for _i, _n, w in workers], key="reward_workers")
+            reason = st.text_input("原因（會寫進工時單備註）", key="reward_reason", placeholder="例如：趕工、假日支援")
+            ok = st.form_submit_button("登記獎勵時數")
+        if ok:
+            if not picked:
+                st.error("請至少選一位移工")
+            elif _is_duplicate_submit(("reward", str(r_day), tuple(picked), r_hours, reason)):
+                st.info("偵測到重複送出，已略過。")
+            else:
+                op = st.session_state.get("operator", "")
+                with st.spinner("登記中…"):
+                    for w in picked:
+                        data_store.add_reward(str(r_day), data_store.worker_id_of(w), r_hours, reason, op)
+                _audit("登記獎勵時數", "、".join(picked), f"{r_day} +{r_hours}h {reason}")
+                _flash(f"✅ 已登記 {len(picked)} 人獎勵時數 {r_hours} 小時（{r_day}）")
+                st.rerun()
+        st.markdown("**最近的獎勵紀錄**")
+        recent = sorted(rewards_all, key=lambda r: (str(r["date"]), r["created_at"]), reverse=True)[:30]
+        if not recent:
+            st.caption("目前沒有獎勵時數紀錄。")
+        for r in recent:
+            c1, c2 = st.columns([6, 1])
+            wid = str(r["worker_id"])
+            c1.write(f"**{r['date']}**　{wid} {name_of.get(wid, '')}　＋{r['hours']} 小時"
+                     + (f"　（{r['reason']}）" if r.get("reason") else "")
+                     + (f"　👤 {r['created_by']}" if r.get("created_by") else ""))
+            if c2.button("刪除", key=f"del_reward_{r['id']}"):
+                data_store.delete_reward(r["id"])
+                _audit("刪除獎勵時數", f"{wid} {name_of.get(wid, '')}", f"{r['date']} {r['hours']}h")
+                _flash("已刪除該筆獎勵時數")
+                st.rerun()
+
+    elif sec == "📥 匯入工時":
+        st.caption("把移工網站（uniwork）匯出的 CSV／Excel 上傳，或直接把網頁上的表格複製貼上。同一天同一工號再匯入會覆蓋。")
+        up = st.file_uploader("上傳 CSV 或 Excel", type=["csv", "xlsx"], key="hours_upload")
+        pasted = st.text_area("或貼上表格文字（含標題列，欄位用 Tab 或逗號分隔）", key="hours_paste", height=120)
+        df = None
+        try:
+            if up is not None:
+                if up.name.lower().endswith(".csv"):
+                    try:
+                        df = pd.read_csv(up, dtype=str, encoding="utf-8-sig")
+                    except UnicodeDecodeError:
+                        up.seek(0)
+                        df = pd.read_csv(up, dtype=str, encoding="big5")
+                else:
+                    df = pd.read_excel(up, dtype=str)
+            elif pasted.strip():
+                import io as _io
+                sep = "\t" if "\t" in pasted.splitlines()[0] else ","
+                df = pd.read_csv(_io.StringIO(pasted), sep=sep, dtype=str)
+        except Exception as e:
+            st.error(f"讀不懂這份資料：{e}")
+        if df is not None and not df.empty:
+            cols = [str(c) for c in df.columns]
+            df.columns = cols
+            st.dataframe(df.head(8), width="stretch", hide_index=True)
+            none_opt = "（沒有日期欄，整份都是下面選的這一天）"
+            g_date = work_hours.guess_column(cols, work_hours.DATE_KEYS)
+            g_id = work_hours.guess_column(cols, work_hours.ID_KEYS)
+            g_h = work_hours.guess_column(cols, work_hours.HOUR_KEYS)
+            c1, c2 = st.columns(2)
+            date_col = c1.selectbox("日期欄", [none_opt] + cols, index=(cols.index(g_date) + 1) if g_date else 0, key="imp_date_col")
+            id_col = c2.selectbox("工號欄", cols, index=cols.index(g_id) if g_id else 0, key="imp_id_col")
+            hour_cols = st.multiselect("工時欄（選多欄會相加，例如「正常工時」＋「加班」）", cols,
+                                       default=[g_h] if g_h else [], key="imp_hour_cols")
+            fixed = st.date_input("沒有日期欄時使用的日期", value=yesterday, key="imp_fixed_date")
+            only_known = st.checkbox("只匯入移工名單內的工號", value=True, key="imp_only_known")
+            if st.button("預覽並匯入", key="imp_go"):
+                if not hour_cols:
+                    st.error("請選工時欄")
+                else:
+                    recs, skipped = work_hours.rows_from_table(
+                        df, None if date_col == none_opt else date_col, id_col, hour_cols,
+                        fixed_date=fixed, valid_ids=ids if only_known else None)
+                    if skipped:
+                        with st.expander(f"略過 {len(skipped)} 列"):
+                            st.write("\n".join(f"・{x}" for x in skipped[:50]))
+                    if not recs:
+                        st.error("沒有可匯入的資料。")
+                    else:
+                        with st.spinner("寫入中…"):
+                            n_new, n_upd = data_store.upsert_workhours(recs, source="匯入")
+                        _audit("匯入工時", f"{len(recs)} 筆", f"新增 {n_new}、覆蓋 {n_upd}")
+                        _flash(f"✅ 已匯入工時：新增 {n_new} 筆、覆蓋 {n_upd} 筆")
+                        st.rerun()
+
+    else:
+        st.caption("產生和現場一致格式的 Excel「工時表」分頁（左半 1~15 日、右半 16~月底；實際工時、獎勵時數、備註＝休／返國／獎勵原因；最後有簽名列與本月彙總）。")
+        today = datetime_now_taipei_date()
+        c1, c2, c3 = st.columns(3)
+        yr = c1.number_input("年", min_value=2024, max_value=2100, value=today.year, step=1, key="exp_year")
+        mo = c2.number_input("月", min_value=1, max_value=12, value=today.month, step=1, key="exp_month")
+        engs = data_store.get_options("engineer")
+        op = st.session_state.get("operator", "")
+        eng = c3.selectbox("工程師簽名欄", engs, index=engs.index(op) if op in engs else 0, key="exp_engineer") if engs else ""
+        site = st.text_input("工地名稱（標題用，可空白）", value="衛生福利部防疫中心興建工程(CDC)", key="exp_site")
+        yr, mo = int(yr), int(mo)
+        prefix = f"{yr:04d}-{mo:02d}-"
+        hours = {(str(r["date"]), str(r["worker_id"])): r["hours"] for r in hours_all if str(r["date"]).startswith(prefix)}
+        rew = {}
+        for r in rewards_all:
+            if str(r["date"]).startswith(prefix):
+                k = (str(r["date"]), str(r["worker_id"]))
+                rew[k] = rew.get(k, 0) + (work_hours._num(r["hours"]) or 0)
+        st.write(f"{yr} 年 {mo} 月：工時 {len(hours)} 筆、獎勵 {len(rew)} 筆")
+        data = work_hours.build_timesheet_xlsx(
+            yr, mo, [(wid, n) for wid, n, _w in workers], hours, rew, _month_notes(yr, mo, workers), eng, site)
+        st.download_button("下載工時單 Excel", data, file_name=f"工時表_{yr}-{mo:02d}.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           key="exp_download")
+
+
 def render_experience_tab():
     st.subheader("新增經驗")
     with st.form("exp_form", clear_on_submit=True):
@@ -1457,6 +1646,7 @@ def main():
         "👷 移工指派": render_dispatch_assignment_tab,
         "📅 派工總表": render_dispatch_tab,
         "📆 移工週表": render_worker_week_tab,
+        "⏱️ 工時": render_hours_tab,
         "📜 歷史記錄": render_history_tab,
         "📚 經驗分享區": render_experience_tab,
     }

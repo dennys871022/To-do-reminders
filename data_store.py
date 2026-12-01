@@ -58,6 +58,10 @@ DISPATCH_HEADERS = ["id", "todo_id", "start_date", "end_date", "workers", "creat
 ABSENCE_HEADERS = ["id", "worker", "start_date", "end_date", "reason", "created_at", "weekdays"]
 # 操作紀錄：誰、什麼時候、做了什麼（台灣時間存成字串，方便直接在試算表閱讀）
 AUDIT_HEADERS = ["time", "operator", "action", "target", "detail"]
+# 每人每天的實際工時（含加班，來自移工網站或匯入），key = date + worker_id
+WORKHOUR_HEADERS = ["date", "worker_id", "hours", "source", "updated_at"]
+# 獎勵時數：每人每天一筆（可多筆，匯出時加總）
+REWARD_HEADERS = ["id", "date", "worker_id", "hours", "reason", "created_by", "created_at"]
 ARCHIVE_SUFFIX = "_Archive"
 
 # 移工名單用「、」分隔存成一個字串（一筆派工紀錄可能同時指派多位移工）
@@ -295,6 +299,18 @@ def _dispatch_ws():
 @_read_op
 def _absence_ws():
     return _get_or_create_worksheet(_open_spreadsheet(), "WorkerAbsences", ABSENCE_HEADERS)
+
+
+@_cache_resource(ttl=300)
+@_read_op
+def _workhour_ws():
+    return _get_or_create_worksheet(_open_spreadsheet(), "WorkHours", WORKHOUR_HEADERS)
+
+
+@_cache_resource(ttl=300)
+@_read_op
+def _reward_ws():
+    return _get_or_create_worksheet(_open_spreadsheet(), "Rewards", REWARD_HEADERS)
 
 
 @_cache_resource(ttl=300)
@@ -764,6 +780,80 @@ def add_dispatches(records, operator=""):
 
 
 # ====================================================================
+# 工時（WorkHours）與獎勵時數（Rewards）
+# ====================================================================
+
+def worker_id_of(worker):
+    """'15033 阮江南' → '15033'；沒有空白就整串當工號。"""
+    parts = str(worker).strip().split(None, 1)
+    return parts[0] if parts else ""
+
+
+def worker_name_of(worker):
+    parts = str(worker).strip().split(None, 1)
+    return parts[1] if len(parts) > 1 else ""
+
+
+@_cache_data()
+@_read_op
+def get_workhours():
+    return _workhour_ws().get_all_records(expected_headers=WORKHOUR_HEADERS)
+
+
+@_write_op
+def upsert_workhours(records, source="import"):
+    """records: [(date_iso, worker_id, hours)]。同一天同一工號已存在就覆蓋，否則新增。
+    全部合併成最多兩次寫入請求。回傳 (新增筆數, 更新筆數)。"""
+    ws = _workhour_ws()
+    values = ws.get_all_values()
+    index = {}
+    for i, row in enumerate(values[1:], start=2):
+        if len(row) >= 2:
+            index[(row[0], row[1])] = i
+    now = _now_iso()
+    updates, new_rows, seen = [], [], {}
+    for d, wid, h in records:
+        key = (str(d), str(wid))
+        seen[key] = h  # 同一批裡重複的以最後一筆為準
+    for key, h in seen.items():
+        row = [key[0], key[1], h, source, now]
+        if key in index:
+            updates.append({"range": f"A{index[key]}", "values": [row]})
+        else:
+            new_rows.append(row)
+    if updates:
+        ws.batch_update(updates)
+    if new_rows:
+        ws.append_rows(new_rows)
+    get_workhours.clear()
+    return len(new_rows), len(updates)
+
+
+@_cache_data()
+@_read_op
+def get_rewards():
+    return _reward_ws().get_all_records(expected_headers=REWARD_HEADERS)
+
+
+@_write_op
+def add_reward(date_iso, worker_id, hours, reason="", created_by=""):
+    row = {"id": _gen_id("reward"), "date": date_iso, "worker_id": worker_id, "hours": hours,
+           "reason": reason, "created_by": created_by, "created_at": _now_iso()}
+    _reward_ws().append_row([row[h] for h in REWARD_HEADERS])
+    get_rewards.clear()
+    return row
+
+
+@_write_op
+def delete_reward(reward_id):
+    ws = _reward_ws()
+    idx = _find_row_index(ws, REWARD_HEADERS, reward_id)
+    if idx:
+        ws.delete_rows(idx)
+    get_rewards.clear()
+
+
+# ====================================================================
 # 操作紀錄（AuditLog）：誰在什麼時候做了什麼。寫入失敗絕不影響主要操作。
 # ====================================================================
 
@@ -849,10 +939,10 @@ def archive_completed_before(cutoff_date_iso):
 
 def clear_all_caches():
     for fn in (get_todos, get_dispatches, get_experiences, get_all_options, get_absences,
-               get_audit_log, get_archived_todos, get_archived_dispatches):
+               get_audit_log, get_archived_todos, get_archived_dispatches, get_workhours, get_rewards):
         fn.clear()
     for fn in (_todo_ws, _exp_ws, _option_ws, _dispatch_ws, _absence_ws, _audit_ws,
-               _todo_archive_ws, _dispatch_archive_ws, _open_spreadsheet):
+               _todo_archive_ws, _dispatch_archive_ws, _workhour_ws, _reward_ws, _open_spreadsheet):
         clear = getattr(fn, "clear", None)
         if clear:
             clear()
