@@ -8,8 +8,8 @@ uniwork「匯出出勤資料」唯讀下載腳本 —— 資安設計：只能�
  2. 網路層（fail-closed）：用 Playwright 攔截「每一個」請求——
       - 只允許本網站網域（頁面需要的 script/css/字型/圖片可來自其他網域，但只能 GET）；
       - 只允許 GET/HEAD/OPTIONS；
-      - POST 只在「登入視窗」（按登入後）與「匯出視窗」（按匯出後）各放行一次，
-        PUT / PATCH / DELETE 永遠封鎖；
+      - POST 只放行 Livewire 的 login／switchView／月份欄位同步，以及按下匯出後視窗內的 export；
+        PUT / PATCH / DELETE 與任何其他動作（刪除、補卡、新增加班…）永遠封鎖；
       - 其餘一律中止並寫進報告。網站若改版導致被封鎖，腳本會直接失敗，不會硬做。
  3. 帳密第一次執行時由你輸入，存進 Windows「認證管理員」（也可改用環境變數 UNIWORK_USER / UNIWORK_PASS）；
    不印出、不寫成檔案；建議用「唯讀帳號」。清除請執行 `python uniwork_export.py --forget`。
@@ -53,7 +53,7 @@ def get_credentials(login_url_arg):
     回傳 (帳號, 密碼, 登入頁網址)。密碼只存在 Windows「認證管理員」，不會寫成檔案。"""
     kr = _keyring()
     user, pw = os.environ.get("UNIWORK_USER"), os.environ.get("UNIWORK_PASS")
-    url = login_url_arg
+    url = login_url_arg or os.environ.get("UNIWORK_LOGIN_URL")
     if kr and not (user and pw):
         user = kr.get_password(KEYRING_SERVICE, "user")
         pw = kr.get_password(KEYRING_SERVICE, "pass")
@@ -102,8 +102,9 @@ def describe_post(request):
         return "（無法解析內容）"
 
 
-# 已從報告確認的「只改畫面狀態、不改資料」的 Livewire 動作與欄位；其餘 POST 一律只有 login／export 視窗各一次
+# 已由報告確認：這些動作只改畫面狀態或登入；「export」只在按下匯出後的視窗內放行
 SAFE_CALLS = {"login", "switchView"}
+EXPORT_CALLS = {"export"}
 SAFE_UPDATES = {"email", "password", "exportMode", "exportMonth"}
 
 
@@ -123,8 +124,7 @@ def livewire_parts(request):
 
 class Guard:
     def __init__(self):
-        self.window = None          # None / "login" / "export"
-        self.window_used = set()
+        self.window = None          # None / "export"
         self.blocked = []
         self.posts = []
 
@@ -144,13 +144,13 @@ class Guard:
             return route.continue_()
         if method == "POST":
             parts = livewire_parts(request)
-            if parts and (parts[0] or parts[1]) and parts[0] <= SAFE_CALLS and parts[1] <= SAFE_UPDATES:
-                self.posts.append(f"安全的畫面同步: {describe_post(request)}")
-                return route.continue_()
-        if method == "POST" and self.window in ("login", "export") and (self.window, ) not in self.window_used:
-            self.window_used.add((self.window,))
-            self.posts.append(f"{self.window}: POST {request.url}　{describe_post(request)}")
-            return route.continue_()
+            if parts and (parts[0] or parts[1]):
+                calls, ups = parts
+                allowed = SAFE_CALLS | (EXPORT_CALLS if self.window == "export" else set())
+                if calls <= allowed and ups <= SAFE_UPDATES:
+                    tag = "匯出" if calls & EXPORT_CALLS else "畫面同步"
+                    self.posts.append(f"{tag}: {describe_post(request)}")
+                    return route.continue_()
         return self._block(route, request, f"禁止的 {method}")
 
     def _block(self, route, request, why):
@@ -167,7 +167,9 @@ def click_allowed(locator, action):
 
 
 def run(login_url, month, headed):
+    """成功回傳下載檔路徑，失敗回傳 None。"""
     user, pw, login_url = get_credentials(login_url)
+    saved = None
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()
     report = []
@@ -181,10 +183,8 @@ def run(login_url, month, headed):
             page.goto(login_url, wait_until="domcontentloaded")
             page.locator("input[type=email], input[name*=mail i], input[name*=user i], input[name*=account i]").first.fill(user)
             page.locator("input[type=password]").first.fill(pw)
-            guard.open("login")
             click_allowed(page.get_by_role("button", name=re.compile(r"^\s*登入\s*$")), "login_submit")
             page.wait_for_load_state("networkidle", timeout=30000)
-            guard.close()
             if page.locator("input[type=password]").count():
                 raise RuntimeError("登入後仍在登入頁，請確認帳號密碼或登入頁網址")
 
@@ -216,6 +216,7 @@ def run(login_url, month, headed):
             d = dl.value
             path = os.path.join(OUT_DIR, f"{month}_{d.suggested_filename}")
             d.save_as(path)
+            saved = path
             report.append(f"下載完成：{path}")
         except Exception as e:
             report.append(f"失敗：{e}")
@@ -227,12 +228,12 @@ def run(login_url, month, headed):
             browser.close()
     report.append(f"被封鎖的請求 {len(guard.blocked)} 筆：")
     report += [f"  {b}" for b in guard.blocked[:30]]
-    report.append("放行的 POST（應只有登入與匯出各一次）：")
+    report.append("放行的 POST（登入、畫面同步、匯出）：")
     report += [f"  {x}" for x in guard.posts]
     text = "\n".join(report)
     open(os.path.join(OUT_DIR, "report.txt"), "w", encoding="utf-8").write(text)
     print(text)
-    return not any(r.startswith("失敗") for r in report)
+    return None if any(r.startswith("失敗") for r in report) else saved
 
 
 if __name__ == "__main__":

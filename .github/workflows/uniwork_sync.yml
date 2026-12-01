@@ -1,0 +1,48 @@
+name: uniwork 工時自動同步
+
+# 由 cron-job.org 每天（建議 08:30）呼叫 workflow_dispatch 觸發，和 reminder.yml 一樣的方式。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uniwork-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安裝套件與瀏覽器
+        run: |
+          pip install -r requirements.txt playwright
+          playwright install --with-deps chromium
+
+      - name: 抓取昨天的出勤並寫入 WorkHours
+        env:
+          UNIWORK_USER: ${{ secrets.UNIWORK_USER }}
+          UNIWORK_PASS: ${{ secrets.UNIWORK_PASS }}
+          UNIWORK_LOGIN_URL: ${{ secrets.UNIWORK_LOGIN_URL }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+        run: python uniwork_sync.py
+
+      - name: 失敗時通知 Discord
+        if: failure()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -n "$DISCORD_WEBHOOK_URL" ]; then
+            curl -sS -H "Content-Type: application/json" \
+              -d '{"content":"⚠️ uniwork 工時自動同步失敗，請到 GitHub Actions 查看。"}' "$DISCORD_WEBHOOK_URL" || true
+          fi
