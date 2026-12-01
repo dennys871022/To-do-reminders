@@ -831,6 +831,26 @@ def upsert_workhours(records, source="import"):
     return len(new_rows), len(updates)
 
 
+@_write_op
+def replace_uniwork_month(records, month, source="uniwork自動"):
+    """以「最新匯出檔」為準同步某個月：先覆蓋／新增 records，
+    再把這個月內「先前由 uniwork 寫入、但最新檔案已不存在」的列刪掉
+    （例如現場事後把某天改成排休、或更正了打卡）。手動匯入／手動輸入的列不會被刪。
+    回傳 (新增, 覆蓋, 刪除) 筆數。"""
+    n_new, n_upd = upsert_workhours(records, source=source)
+    keep = {(str(r[0]), str(r[1])) for r in records}
+    ws = _workhour_ws()
+    values = ws.get_all_values()
+    stale = [i for i, row in enumerate(values[1:], start=2)
+             if len(row) >= 4 and str(row[0]).startswith(month)
+             and str(row[3]).startswith("uniwork") and (str(row[0]), str(row[1])) not in keep]
+    for i in sorted(stale, reverse=True):
+        ws.delete_rows(i)
+    if stale:
+        get_workhours.clear()
+    return n_new, n_upd, len(stale)
+
+
 @_cache_data()
 @_read_op
 def get_rewards():

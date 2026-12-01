@@ -41,32 +41,50 @@ def _notify_failure(msg):
         pass
 
 
+def months_to_sync(today):
+    """每個月前 5 天（現場常在月初補上個月底的打卡／加班）要同時抓上個月與當月；其餘只抓當月。"""
+    cur = today.strftime("%Y-%m")
+    if today.day <= 5:
+        prev = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        return [prev, cur]
+    return [cur]
+
+
+def sync_one_month(month, workers):
+    path = uniwork_export.run(None, month, headed=False)
+    if not path:
+        print(f"{month} 匯出失敗（細節見上方報告）")
+        _notify_failure(f"{month} 匯出失敗（可能密碼改了、網站改版或電腦沒網路）")
+        return False
+    df = pd.read_excel(path, dtype=str).fillna("")
+    if not work_hours.is_uniwork_attendance(df):
+        print(f"{month} 匯出檔格式不符（欄位和預期不同），已停止，不寫入")
+        _notify_failure(f"{month} 匯出檔格式和預期不同，已停止寫入")
+        return False
+    records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers)
+    # 以最新匯出檔為準：覆蓋舊值，並移除最新檔案已不存在的舊列
+    n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month)
+    print(f"{month}：新增 {n_new}、覆蓋 {n_upd}、移除 {n_del} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
+    return True
+
+
 def main():
     _load_local_settings()
     uniwork_export.OUT_DIR = SYNC_TMP_DIR
-    yesterday = (datetime.now(TZ) - timedelta(days=1)).date()
-    month = yesterday.strftime("%Y-%m")
-    path = uniwork_export.run(None, month, headed=False)
+    today = datetime.now(TZ).date()
+    workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
+    ok = True
     try:
-        if not path:
-            print("匯出失敗（細節見上方報告）")
-            _notify_failure("匯出失敗（可能密碼改了、網站改版或電腦沒網路）")
-            return 1
-        df = pd.read_excel(path, dtype=str).fillna("")
-        if not work_hours.is_uniwork_attendance(df):
-            print("匯出檔格式不符（欄位和預期不同），已停止，不寫入")
-            _notify_failure("匯出檔格式和預期不同，已停止寫入")
-            return 1
-        workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
-        records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers)
-        if not records:
-            print(f"{month} 沒有可匯入的工時")
-            return 0
-        n_new, n_upd = data_store.upsert_workhours(records, source="uniwork自動")
-        print(f"{month}：新增 {n_new} 筆、覆蓋 {n_upd} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
-        return 0
+        for month in months_to_sync(today):
+            try:
+                ok = sync_one_month(month, workers) and ok
+            except Exception as e:  # 一個月失敗不影響另一個月
+                print(f"{month} 發生錯誤：{type(e).__name__}")
+                _notify_failure(f"{month} 發生錯誤：{type(e).__name__}")
+                ok = False
     finally:
         shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
