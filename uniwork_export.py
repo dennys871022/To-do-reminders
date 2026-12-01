@@ -1,10 +1,10 @@
 """
 uniwork「匯出出勤資料」唯讀下載腳本 —— 資安設計：只能做兩件事
-  ① 登入   ② 在「匯出出勤資料」區選月份後按「匯出」下載檔案
+  ① 登入   ② 展開左側「匯出出勤資料」、選月份後按「匯出」下載檔案
 其他一律不做、也做不到（補卡／新增加班／刪除／改廠商或工種…全部不可能被點到或送出）。
 
 【防護層】
- 1. 程式碼層：只有 login_submit、select_month_tab、export 三個白名單動作會去點按鈕，沒有其他 click。
+ 1. 程式碼層：只有 login_submit、open_export_panel、select_month_tab、export 四個白名單動作會去點按鈕，沒有其他 click。
  2. 網路層（fail-closed）：用 Playwright 攔截「每一個」請求——
       - 只允許本網站網域（頁面需要的 script/css/字型/圖片可來自其他網域，但只能 GET）；
       - 只允許 GET/HEAD/OPTIONS；
@@ -34,7 +34,7 @@ PLACES_URL = f"https://{SITE_HOST}/places/1/migrants"
 OUT_DIR = "uniwork_export_out"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PASSIVE_TYPES = {"script", "stylesheet", "font", "image", "media"}
-ALLOWED_CLICKS = {"login_submit", "select_month_tab", "export"}  # 腳本唯一會點的東西
+ALLOWED_CLICKS = {"login_submit", "open_export_panel", "select_month_tab", "export"}  # 腳本唯一會點的東西
 
 
 KEYRING_SERVICE = "uniwork_export"
@@ -150,7 +150,12 @@ def run(login_url, month, headed):
             page.goto(f"{PLACES_URL}?s=&e={date.today().isoformat()}&m={month}", wait_until="networkidle")
 
             # ③ 匯出出勤資料：選「月份」、填年月、按「匯出」
-            click_allowed(page.get_by_text(re.compile(r"^\s*月份\s*$")), "select_month_tab")
+            month_tab = page.get_by_text(re.compile(r"^\s*月份\s*$"))
+            if not (month_tab.count() and month_tab.first.is_visible()):
+                # 「匯出出勤資料」是摺疊區塊，要先點標題展開才看得到月份與匯出鈕
+                click_allowed(page.get_by_text(re.compile(r"^\s*匯出出勤資料\s*$")), "open_export_panel")
+                month_tab.first.wait_for(state="visible", timeout=10000)
+            click_allowed(month_tab, "select_month_tab")
             ym = month.replace("-", "/")
             target = None
             for i in range(page.locator("input").count()):
