@@ -2,12 +2,19 @@
 給 GitHub Actions 用（uniwork_sync.yml）。帳密／試算表金鑰都從環境變數（GitHub Secrets）來。
 安全：下載檔只放在執行主機的暫存資料夾、用完即刪；輸出只印「筆數」，不印任何姓名或工時，
 因為這個 repo 是公開的，Actions 日誌誰都看得到。"""
+import logging
 import os
 import shutil
 import sys
+import traceback
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
+
+# 不是在 Streamlit 裡跑時，st.cache 會一直警告「missing ScriptRunContext」，無害但很吵，這裡關掉
+for _name in ("streamlit", "streamlit.runtime.scriptrunner_utils.script_run_context",
+              "streamlit.runtime.caching.cache_data_api", "streamlit.runtime.state.session_state_proxy"):
+    logging.getLogger(_name).setLevel(logging.CRITICAL)
 
 import data_store
 import uniwork_export
@@ -97,7 +104,11 @@ def main():
             try:
                 ok = sync_one_month(month, workers) and ok
             except Exception as e:  # 一個月失敗不影響另一個月
-                print(f"{month} 發生錯誤：{type(e).__name__}")
+                if os.environ.get("GITHUB_ACTIONS"):
+                    print(f"{month} 發生錯誤：{type(e).__name__}")  # 公開日誌只印類型
+                else:
+                    print(f"{month} 發生錯誤：{type(e).__name__}: {e}")  # 在自己電腦上印完整原因
+                    traceback.print_exc()
                 _notify_failure(f"{month} 發生錯誤：{type(e).__name__}")
                 ok = False
     finally:
