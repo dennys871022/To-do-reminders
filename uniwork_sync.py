@@ -104,10 +104,39 @@ def build_success_message(results, today):
     return f"✅ {today.isoformat()} uniwork 工時已同步成功（資料更新至 {latest}）"
 
 
-def main():
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_state.txt")
+
+
+def _read_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _write_state(day):
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            f.write(day.isoformat())
+    except OSError:
+        pass
+
+
+def main(if_needed=False):
+    """if_needed=True（登入補跑用）：今天已經同步成功過、或還沒到 09:00（每日排程會處理）就直接略過，
+    只有「9 點時電腦沒開、之後才開機登入」這種情況才真的執行。"""
+    now = datetime.now(TZ)
+    today = now.date()
+    if if_needed:
+        if _read_state() == today.isoformat():
+            print(f"{today} 已同步成功過，略過")
+            return 0
+        if now.hour < 9:
+            print("還沒到 09:00，等每日排程執行，略過")
+            return 0
     _load_local_settings()
     uniwork_export.OUT_DIR = SYNC_TMP_DIR
-    today = datetime.now(TZ).date()
     workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
     ok = True
     results = []
@@ -136,9 +165,10 @@ def main():
     finally:
         shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
     if ok and results:
+        _write_state(today)
         _discord(build_success_message(results, today))
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(if_needed="--if-needed" in sys.argv))
