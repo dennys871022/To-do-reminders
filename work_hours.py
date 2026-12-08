@@ -278,7 +278,7 @@ def is_uniwork_attendance(df):
     return {"員工編號", "上班打卡時間", "下班打卡時間", "日期"} <= cols
 
 
-def parse_uniwork_attendance(df, workers):
+def parse_uniwork_attendance(df, workers, site_ot=None):
     """workers: [(工號, 姓名)]（代辦系統的移工名單）。先用工號對、對不到再用姓名對。
     回傳 (records, preview_rows, problems)。
     records=[(date_iso, 代辦系統工號, 工時)]；preview_rows 供畫面預覽；
@@ -301,6 +301,12 @@ def parse_uniwork_attendance(df, workers):
         h, notes = compute_hours(r.get("上班打卡時間"), r.get("下班打卡時間"))
         if h is None:
             continue
+        # 網站上顯示的加班（+nH）為準，不管打卡時間（例如中午加班打卡看不出來）
+        so = (site_ot or {}).get((d.isoformat(), site_id))
+        if so is not None:
+            if abs((BASE_HOURS + so) - h) > 1e-9:
+                notes.append(f"依網站加班 +{_num(so)}H（打卡推算 {_num(h)}）")
+            h = BASE_HOURS + so
         if status not in ("正常", ""):
             notes.append(status)
         records.append((d.isoformat(), hit[0], h, str(r.get("上班打卡時間", "")).strip(),

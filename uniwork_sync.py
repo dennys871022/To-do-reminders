@@ -89,7 +89,7 @@ def process_month(month, path, workers):
         print(f"{month} 匯出檔格式不符（欄位和預期不同），已停止，不寫入")
         _notify_failure(f"{month} 匯出檔格式和預期不同，已停止寫入")
         return None
-    records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers)
+    records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers, site_ot=dict(uniwork_export.SITE_OT))
     # 以最新匯出檔為準：覆蓋舊值，並移除最新檔案已不存在的舊列
     n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month)
     print(f"{month}：新增 {n_new}、覆蓋 {n_upd}、移除 {n_del} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")

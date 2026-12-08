@@ -1,6 +1,7 @@
 """
 uniwork「匯出出勤資料」唯讀下載腳本 —— 資安設計：只能做兩件事
   ① 登入   ② 展開左側「匯出出勤資料」、選月份後按「匯出」下載檔案
+  另外「唯讀」用網址切日期，讀員工狀態頁上每人顯示的「+nH」加班（只有 GET，不點任何按鈕）
 其他一律不做、也做不到（補卡／新增加班／刪除／改廠商或工種…全部不可能被點到或送出）。
 
 【防護層】
@@ -216,8 +217,49 @@ def _export_month(page, guard, month, report):
     return path
 
 
-def run_months(login_url, months, headed):
-    """登入一次，依序匯出多個月份。回傳 {月份: 檔案路徑 或 None}。"""
+ROW_RE = re.compile(r"(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})(?:\s*\+\s*(\d+(?:\.\d+)?)\s*H)?")
+ID_RE = re.compile(r"(?<!\d)(\d{4,12})\s+0\d{8,9}(?!\d)")
+SITE_OT = {}  # {(日期 ISO, 網站員工編號): 網站顯示的加班時數}；run_months 每次會重填
+
+
+def parse_status_rows(row_texts):
+    """員工狀態頁每列文字 → {員工編號: 加班時數}。只收有「上班 ~ 下班」的列；
+    沒有「+nH」代表網站上加班為 0。純文字解析，不做任何網站操作。"""
+    out = {}
+    for t in row_texts:
+        m, i = ROW_RE.search(t), ID_RE.search(t)
+        if m and i:
+            out[i.group(1)] = float(m.group(3)) if m.group(3) else 0.0
+    return out
+
+
+def _read_overtime_days(page, month, report):
+    """唯讀：逐日用網址（?e=日期）切到員工狀態頁，讀每個人當天網站顯示的「+nH」。
+    只有 GET 與讀文字，不點任何按鈕。昨天以前的日子才讀（今天還沒下班）。"""
+    y, mo = int(month[:4]), int(month[5:7])
+    d = date(y, mo, 1)
+    last = min((date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)), date.today() - timedelta(days=1))
+    n_days = n_fail = 0
+    while d <= last:
+        try:
+            page.goto(f"{PLACES_URL}?s=&e={d.isoformat()}&m={month}", wait_until="networkidle")
+            rows = page.locator("tr")
+            texts = [rows.nth(i).inner_text() for i in range(rows.count())]
+            got = parse_status_rows(texts)
+            for sid, ot in got.items():
+                SITE_OT[(d.isoformat(), sid)] = ot
+            n_days += 1
+        except Exception as e:
+            n_fail += 1
+            report.append(f"讀取 {d} 加班失敗：{type(e).__name__}")
+        d += timedelta(days=1)
+    report.append(f"{month} 網站加班：讀了 {n_days} 天、失敗 {n_fail} 天")
+
+
+def run_months(login_url, months, headed, read_overtime=True):
+    """登入一次，依序匯出多個月份。回傳 {月份: 檔案路徑 或 None}。
+    read_overtime=True 時另外唯讀抓網站顯示的加班時數放進 SITE_OT。"""
+    SITE_OT.clear()
     user, pw, login_url = get_credentials(login_url)
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()
@@ -239,6 +281,12 @@ def run_months(login_url, months, headed):
                         page.screenshot(path=os.path.join(OUT_DIR, f"failure_{m}.png"))  # 可能含人臉照片，勿外傳
                     except Exception:
                         pass
+            if read_overtime:
+                for m in months:
+                    try:
+                        _read_overtime_days(page, m, report)
+                    except Exception as e:
+                        report.append(f"讀取加班失敗（{m}）：{type(e).__name__}")
         except Exception as e:
             report.append(f"失敗：{e}")
             try:
