@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import data_store
 import work_hours
 import urgency
+import themes
 import discord_notify
 
 st.set_page_config(page_title="營造管理系統", page_icon="🏗️", layout="wide")
@@ -1771,9 +1772,10 @@ def _show_friendly_error(err):
 UI_SCALES = {"標準": 100, "大": 115, "特大": 130}
 
 
-def _inject_ui_scale(level):
+def _inject_ui_scale(level, theme=themes.DEFAULT_THEME):
     """放大整個畫面的字（Streamlit 的元件大小都跟著 rem 走），上方頁面切換列再多放大一點。"""
     pct = UI_SCALES.get(level, 115)
+    theme_css = themes.theme_css(theme)
     st.markdown(
         f"""<style>
         html {{ font-size: {pct}% !important; }}
@@ -1781,19 +1783,7 @@ def _inject_ui_scale(level):
         div[data-testid="stRadio"] div[role="radiogroup"] label p {{ font-size: 1.1rem !important; }}
         div[data-testid="stRadio"] div[role="radiogroup"] label {{ padding: 0.25rem 0.5rem; }}
         button p, .stButton button {{ font-size: 1rem !important; }}
-        /* 寶寶色系：奶油白 FFF8F3／寶寶粉 F08FA8 F7C6D2／寶寶藍 BFE0F2／鵝黃 FFF0B5／薄荷 CDEFE0／薰衣草 E3D9F5 */
-        h1, h2, h3, h4 {{ color: #E0789A !important; }}
-        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #F5CFD8 !important; background: #FFFDFB; border-radius: 18px; }}
-        .stButton button, .stDownloadButton button, button[kind="secondaryFormSubmit"], button[kind="primaryFormSubmit"] {{
-            border-radius: 12px; border: 1px solid #A9D3EA; background: #DCEFF9; color: #52606B; }}
-        .stButton button:hover, .stDownloadButton button:hover {{ border-color: #F08FA8; color: #7A3E52; background: #FFF0B5; }}
-        button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: #F08FA8 !important; color: #FFFFFF !important; border-color: #F08FA8 !important; }}
-        div[data-testid="stAlert"] {{ border-radius: 14px; }}
-        div[data-testid="stMetricValue"] {{ color: #E0789A; }}
-        div[data-testid="stMetricLabel"], div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] p {{ color: #8A8190 !important; opacity: 1 !important; }}
-        div[data-testid="stExpander"] details {{ border-color: #F5CFD8 !important; border-radius: 14px; background: #FFFDFB; }}
-        input, textarea, div[data-baseweb="select"] > div {{ border-radius: 12px !important; border-color: #BFE0F2 !important; }}
-        div[data-testid="stRadio"] label:hover p {{ color: #E0789A; }}
+        {theme_css}
         </style>""",
         unsafe_allow_html=True,
     )
@@ -1803,7 +1793,9 @@ def main():
     _init_state()
     if "ui_scale" not in st.session_state:
         st.session_state["ui_scale"] = "大"
-    _inject_ui_scale(st.session_state["ui_scale"])
+    if "ui_theme" not in st.session_state:
+        st.session_state["ui_theme"] = themes.DEFAULT_THEME
+    _inject_ui_scale(st.session_state["ui_scale"], st.session_state["ui_theme"])
 
     head_l, head_m, head_r = st.columns([4, 2, 2])
     head_l.title("🏗️ 營造管理系統")
@@ -1814,8 +1806,9 @@ def main():
             if "user" in st.query_params:
                 del st.query_params["user"]
             st.rerun()
-    head_r.selectbox("字體大小", list(UI_SCALES), key="ui_scale", label_visibility="collapsed",
-                     help="調整畫面文字大小：標準／大／特大")
+    with head_r.popover("🎨 外觀"):
+        st.selectbox("主題", list(themes.THEMES), key="ui_theme")
+        st.selectbox("字體大小", list(UI_SCALES), key="ui_scale")
     if head_r.button("🔄 重新整理", help="從雲端重新讀取最新資料。如果你剛剛直接在 Google 試算表裡改了資料，按這個才會立刻看到。"):
         data_store.clear_all_caches()
         st.rerun()
