@@ -1431,6 +1431,24 @@ def _assignment_labels(start, end, partial_only=False):
                 if label not in lst:
                     lst.append(label)
             day += timedelta(days=1)
+    for lst in out.values():  # 整天的排前面，其次依 上午→下午→加班
+        lst.sort(key=lambda l: next((i for i, x in enumerate(data_store.SHIFT_OPTIONS) if l.startswith(x)), -1))
+    return out
+
+
+def _reward_labels(start, end):
+    """{(日期, 工號): ['打石獎勵', ...]}：有獎勵時數的人，接在派工事項後面顯示。
+    原因已經含「獎勵」兩個字就不重複；沒填原因就只寫「獎勵」。"""
+    out = {}
+    for r in data_store.get_rewards():
+        d_ = _safe_date(r.get("date"))
+        if not d_ or d_ < start or d_ > end or not (work_hours._num(r.get("hours")) or 0):
+            continue
+        reason = str(r.get("reason", "")).strip()
+        label = reason if "獎勵" in reason else f"{reason}獎勵"
+        lst = out.setdefault((d_.isoformat(), str(r["worker_id"])), [])
+        if label not in lst:
+            lst.append(label)
     return out
 
 
@@ -1451,15 +1469,17 @@ def _month_notes(year, month, workers):
                     notes[(ds, wid)] = work_hours.absence_note(a)
             except (ValueError, TypeError):
                 continue
-    for r in data_store.get_rewards():
-        reason = str(r.get("reason", "")).strip()
-        if reason:
-            key = (str(r["date"]), str(r["worker_id"]))
-            notes[key] = (notes[key] + "；" if key in notes else "") + f"獎勵：{reason}"
-    # 有指定時段的派工（例如「下午FDA借工、加班FDA借工」）也寫進備註；整天的派工是預設，不寫
+    # 派工事項＋獎勵接在一起：「下午FDA借工、加班FDA借工、打石獎勵」。
+    # 沒有獎勵時只寫有指定時段的派工（整天的是預設，不寫）；有獎勵時整天的派工也寫上，讓獎勵有對應的事項
+    first, last = date(year, month, 1), date(year, month, ndays)
     try:
-        for key, labels in _assignment_labels(date(year, month, 1), date(year, month, ndays), partial_only=True).items():
-            notes[key] = (notes[key] + "；" if key in notes else "") + "、".join(labels)
+        rewards = _reward_labels(first, last)
+        partial = _assignment_labels(first, last, partial_only=True)
+        every = _assignment_labels(first, last) if rewards else {}
+        for key in set(partial) | set(rewards):
+            labels = list(every.get(key, partial.get(key, []))) + rewards.get(key, [])
+            if labels:
+                notes[key] = (notes[key] + "；" if key in notes else "") + "、".join(labels)
     except Exception:
         traceback.print_exc()
     return notes
@@ -1487,6 +1507,7 @@ def render_hours_tab():
                 r_map[str(r["worker_id"])] = r_map.get(str(r["worker_id"]), 0) + (work_hours._num(r["hours"]) or 0)
         absent = data_store.absent_workers_on(data_store.get_absences(), ds, ds)
         assigned = _assignment_labels(day, day)
+        reward_txt = _reward_labels(day, day)
         rows = []
         for wid, n, w in workers:
             rec = day_recs.get(wid)
@@ -1496,7 +1517,7 @@ def render_hours_tab():
             rows.append({"工號": wid, "姓名": n, "打卡": punch,
                          "加班": f"＋{work_hours._num(ot)}H" if h is not None and ot else ("" if h is None else "－"),
                          "實際工時": h, "獎勵時數": r_map.get(wid) or None,
-                         "派工": "、".join(assigned.get((ds, wid), [])),
+                         "派工": "、".join(assigned.get((ds, wid), []) + reward_txt.get((ds, wid), [])),
                          "備註": "休假／回國" if w in absent else ("" if h is not None else "尚無工時")})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         missing = [r["姓名"] for r in rows if r["實際工時"] is None and r["備註"] == "尚無工時"]
