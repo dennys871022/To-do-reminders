@@ -1783,17 +1783,20 @@ def _inject_ui_scale(level):
         button p, .stButton button {{ font-size: 1rem !important; }}
         /* 配色：7A848D 999EA2 93939B 霧灰藍／CCD2CC 鼠尾草／DBD2C9 亞麻米／976666 C09D9B 灰玫瑰／BEBEBE 淺灰 */
         h1, h2, h3, h4 {{ color: #976666 !important; }}
-        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #BEBEBE !important; background: #E6DFD7; border-radius: 14px; }}
+        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #BEBEBE !important; background: #F0EBE5; border-radius: 14px; }}
         .stButton button, .stDownloadButton button, button[kind="secondaryFormSubmit"], button[kind="primaryFormSubmit"] {{
-            border-radius: 10px; border: 1px solid #999EA2; background: #CCD2CC; color: #3F454B; }}
+            border-radius: 10px; border: 1px solid #999EA2; background: #D9DED8; color: #3F454B; }}
         .stButton button:hover, .stDownloadButton button:hover {{ border-color: #976666; color: #5E4141; background: #C09D9B; }}
         button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: #976666 !important; color: #F4EFEA !important; border-color: #976666 !important; }}
         div[data-testid="stAlert"] {{ border-radius: 12px; }}
         div[data-testid="stMetricValue"] {{ color: #976666; }}
         div[data-testid="stMetricLabel"], div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] p {{ color: #5F6972 !important; opacity: 1 !important; }}
-        div[data-testid="stExpander"] details {{ border-color: #BEBEBE !important; border-radius: 12px; background: #E6DFD7; }}
+        div[data-testid="stExpander"] details {{ border-color: #BEBEBE !important; border-radius: 12px; background: #F0EBE5; }}
         input, textarea, div[data-baseweb="select"] > div {{ border-radius: 10px !important; border-color: #999EA2 !important; }}
         div[data-testid="stRadio"] label:hover p {{ color: #976666; }}
+        /* 導覽列、按鈕上的表情符號（📅🔄📚…）是系統內建的彩色圖示，顏色改不了，用濾鏡把飽和度壓低，藍色就會變成霧灰藍 */
+        div[data-testid="stRadio"] label p, .stButton button p, .stDownloadButton button p,
+        div[data-testid="stToggle"] label p, div[data-testid="stCheckbox"] label p {{ filter: saturate(0.12); }}
         </style>""",
         unsafe_allow_html=True,
     )
