@@ -78,12 +78,46 @@ def _workers_on(todo_id, day):
     return workers
 
 
+def _day_recs(todo_id, day):
+    out = []
+    for d in data_store.get_dispatches_for_todo(todo_id):
+        try:
+            if date_cls.fromisoformat(d["start_date"]) <= day <= date_cls.fromisoformat(d["end_date"]):
+                out.append(d)
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _fmt_workers_day(todo_id, day, workers):
+    """移工名單，有指定時段的在名字後面加（下午、加班）；只要有一筆是整天就不加。"""
+    recs = _day_recs(todo_id, day)
+    out = []
+    for w in sorted(workers):
+        mine = [d for d in recs if w in data_store.split_workers(d.get("workers", ""))]
+        if mine and all(data_store.split_shifts(d.get("shift", "")) for d in mine):
+            union = {x for d in mine for x in data_store.split_shifts(d["shift"])}
+            out.append(w + data_store.shift_suffix(data_store.join_shifts(union)))
+        else:
+            out.append(w)
+    return out
+
+
+def _task_label_day(t, day):
+    """全部派工都有指定時段時，事項名稱顯示成『下午FDA借工、加班FDA借工』；否則維持原名。"""
+    recs = _day_recs(t["id"], day)
+    if recs and all(data_store.split_shifts(d.get("shift", "")) for d in recs):
+        union = {x for d in recs for x in data_store.split_shifts(d["shift"])}
+        return data_store.shift_task_label(t["task"], data_store.join_shifts(union))
+    return t["task"]
+
+
 def _item_lines(t, tier, icon, workers, today=None):
     date_range = t["start_date"]
     if t["start_date"] != t["end_date"]:
         date_range += f"~{t['end_date']}"
 
-    title = f"{icon} **{t['task']}**"
+    title = f"{icon} **{_task_label_day(t, today) if today else t['task']}**"
     if tier:
         title += f"　［{tier}］"
         late = urgency.overdue_days(t.get("end_date"), today) if today else 0
@@ -98,7 +132,8 @@ def _item_lines(t, tier, icon, workers, today=None):
     lines.append(f"　📅 期限：{date_range}")
 
     if workers:
-        lines.append(f"　👷 今日移工：{'、'.join(sorted(workers))}")
+        names = _fmt_workers_day(t["id"], today, workers) if today else sorted(workers)
+        lines.append(f"　👷 今日移工：{'、'.join(names)}")
 
     return lines
 
@@ -118,7 +153,7 @@ def _build_tomorrow_section(active_todos, today):
     lines = ["", f"🗓️ **明日（{tomorrow.month}/{tomorrow.day}）預計派工**"]
     if planned:
         for t, ws in planned:
-            lines.append(f"　・{t['task']}（{t['work_item']}）：{'、'.join(sorted(ws))}")
+            lines.append(f"　・{_task_label_day(t, tomorrow)}（{t['work_item']}）：{'、'.join(_fmt_workers_day(t['id'], tomorrow, ws))}")
     else:
         lines.append("　目前還沒有排任何人")
     if unassigned:
