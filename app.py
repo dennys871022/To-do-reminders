@@ -751,7 +751,7 @@ def render_copy_dispatch(todos_by_id, all_dispatches):
 
 def render_worker_week_tab():
     st.subheader("📆 移工週表")
-    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有選時段的會標「上午／下午／加班」；🔁 代表同一時段同時做多件）。")
+    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有選時段的會標「上午／下午／加班」，有獎勵時數的接在後面，例如「打石獎勵」；🔁 代表同一時段同時做多件）。")
     today = datetime_now_taipei_date()
     start = st.date_input("起始日期（往後顯示 7 天）", value=today, key="week_start")
     days = [start + timedelta(days=i) for i in range(7)]
@@ -762,6 +762,7 @@ def render_worker_week_tab():
     absences = data_store.get_absences()
     workers = data_store.get_options("worker")
 
+    reward_txt = _reward_labels(days[0], days[-1])
     cell = {w: {d: [] for d in day_s} for w in workers}
     for d in dispatches:
         t = todos_by_id.get(d["todo_id"])
@@ -777,8 +778,11 @@ def render_worker_week_tab():
     for w, per_day in cell.items():
         row = {"移工": w}
         for d, ds_ in zip(days, day_s):
-            entries_ = per_day[ds_]
+            # 整天的排前面，其次依 上午→下午→加班
+            entries_ = sorted(per_day[ds_], key=lambda e_: (data_store.SHIFT_OPTIONS.index(data_store.split_shifts(e_[1])[0])
+                                                          if data_store.split_shifts(e_[1]) else -1))
             tasks = [data_store.shift_task_label(tk, sh) for tk, sh in entries_]
+            rewards_ = reward_txt.get((ds_, data_store.worker_id_of(w)), [])
             # 🔁＝同一時段同時做多件（上午做 A、下午做 B 不算同時）
             overlap = any(data_store.shift_set(a_[1]) & data_store.shift_set(b_[1])
                           for i_, a_ in enumerate(entries_) for b_ in entries_[i_ + 1:])
@@ -786,8 +790,8 @@ def render_worker_week_tab():
             text = ""
             if off:
                 text = "🏖️休" + ("（⚠️已排班：" + "、".join(tasks) + "）" if tasks else "")
-            elif tasks:
-                text = ("🔁 " if overlap else "") + "、".join(tasks)
+            elif tasks or rewards_:
+                text = ("🔁 " if overlap else "") + "、".join(tasks + rewards_)
             row[f"{d.month}/{d.day}（{wd[d.weekday()]}）"] = text
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
@@ -1099,6 +1103,12 @@ def render_dispatch_tab():
     for entry in merged_entries:
         total_workers.update(entry["workers"])
 
+    reward_txt = _reward_labels(pick_date, pick_date)
+
+    def _wr(w):  # 移工名字後面接當天的獎勵，例如「15020 黎文海（打石獎勵）」
+        r_ = reward_txt.get((str(pick_date), data_store.worker_id_of(w)), [])
+        return f"{w}（{'、'.join(r_)}）" if r_ else w
+
     day_absent = data_store.absent_workers_on(data_store.get_absences(), str(pick_date), str(pick_date))
     if day_absent:
         st.info("🏖️ 當天休假／回國：" + "；".join(
@@ -1136,7 +1146,7 @@ def render_dispatch_tab():
             completed = str(t.get("completed", "")).strip().upper() == "TRUE"
             tier = urgency.classify_tier(t["end_date"], today)
             icon = urgency.TIER_ICONS.get(tier, "⚪") if tier else "⚪"
-            workers_text = "、".join(sorted(entry["workers"])) if entry["workers"] else "－"
+            workers_text = "、".join(_wr(w) for w in sorted(entry["workers"])) if entry["workers"] else "－"
 
             with st.container(border=True):
                 rec_shifts = [d.get("shift", "") for d in entry["recs"]]
@@ -1150,7 +1160,8 @@ def render_dispatch_tab():
                     st.write(f"指派人：{t['engineer']}")
                 st.write(f"移工：{workers_text}")
                 for d in entry["recs"]:
-                    st.caption(f"　└ {d['workers']}{data_store.shift_suffix(d.get('shift', ''))}　👤 派工人：{_dispatch_by(d)}")
+                    names_ = "、".join(_wr(w) for w in data_store.split_workers(d.get("workers", "")))
+                    st.caption(f"　└ {names_}{data_store.shift_suffix(d.get('shift', ''))}　👤 派工人：{_dispatch_by(d)}")
 
     dispatched_todo_ids = set(by_todo.keys())
 
@@ -1551,12 +1562,47 @@ def render_hours_tab():
         recent = sorted(rewards_all, key=lambda r: (str(r["date"]), r["created_at"]), reverse=True)[:30]
         if not recent:
             st.caption("目前沒有獎勵時數紀錄。")
+        edit_id = st.session_state.get("editing_reward_id")
+        editing = next((r for r in rewards_all if r["id"] == edit_id), None)
+        if edit_id and editing is None:
+            st.session_state.editing_reward_id = None
+        if editing:
+            ew = str(editing["worker_id"])
+            w_opts = [w for _i, _n, w in workers]
+            cur_w = next((w for i_, _n, w in workers if i_ == ew), None)
+            with st.form("reward_edit_form"):
+                st.markdown(f"✏️ **正在編輯獎勵時數**：{editing['date']}　{ew} {name_of.get(ew, '')}")
+                e1, e2 = st.columns(2)
+                e_day = e1.date_input("日期", value=_safe_date(editing["date"]) or yesterday, key=f"re_day_{edit_id}")
+                e_hours = e2.number_input("獎勵時數", min_value=0.5, max_value=24.0, step=0.5,
+                                          value=float(work_hours._num(editing["hours"]) or 1.0), key=f"re_hours_{edit_id}")
+                e_worker = st.selectbox("移工", w_opts, index=w_opts.index(cur_w) if cur_w in w_opts else 0,
+                                        key=f"re_worker_{edit_id}")
+                e_reason = st.text_input("原因（會寫進工時單備註，例如：打石）", value=str(editing.get("reason", "")),
+                                         key=f"re_reason_{edit_id}")
+                b1, b2 = st.columns(2)
+                save = b1.form_submit_button("儲存修改", width="stretch")
+                cancel = b2.form_submit_button("取消編輯", width="stretch")
+            if cancel:
+                st.session_state.editing_reward_id = None
+                st.rerun()
+            if save:
+                with st.spinner("儲存中…"):
+                    data_store.update_reward(edit_id, str(e_day), data_store.worker_id_of(e_worker), e_hours, e_reason.strip())
+                _audit("修改獎勵時數", e_worker,
+                       f"{editing['date']} {ew} {editing['hours']}h {editing.get('reason', '')} → {e_day} {e_hours}h {e_reason.strip()}")
+                st.session_state.editing_reward_id = None
+                _flash("✅ 已修改獎勵時數")
+                st.rerun()
         for r in recent:
-            c1, c2 = st.columns([6, 1])
+            c1, c_edit, c2 = st.columns([6, 1, 1])
             wid = str(r["worker_id"])
             c1.write(f"**{r['date']}**　{wid} {name_of.get(wid, '')}　＋{r['hours']} 小時"
                      + (f"　（{r['reason']}）" if r.get("reason") else "")
                      + (f"　👤 {r['created_by']}" if r.get("created_by") else ""))
+            if c_edit.button("✏️ 編輯", key=f"edit_reward_{r['id']}"):
+                st.session_state.editing_reward_id = r["id"]
+                st.rerun()
             if c2.button("刪除", key=f"del_reward_{r['id']}"):
                 data_store.delete_reward(r["id"])
                 _audit("刪除獎勵時數", f"{wid} {name_of.get(wid, '')}", f"{r['date']} {r['hours']}h")

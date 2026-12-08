@@ -902,6 +902,20 @@ def add_reward(date_iso, worker_id, hours, reason="", created_by=""):
 
 
 @_write_op
+def update_reward(reward_id, date_iso, worker_id, hours, reason=""):
+    """修改一筆獎勵時數（日期、移工、時數、原因）；建立者與建立時間維持不變。"""
+    ws = _reward_ws()
+    idx, row_values = _find_row(ws, REWARD_HEADERS, reward_id)
+    if not idx:
+        raise ValueError("找不到這筆獎勵時數（可能已被其他人刪除）")
+    rec = _row_to_dict(REWARD_HEADERS, row_values)
+    rec.update(date=date_iso, worker_id=worker_id, hours=hours, reason=reason)
+    ws.update(values=[[rec[h] for h in REWARD_HEADERS]], range_name=f"A{idx}")
+    get_rewards.clear()
+    return rec
+
+
+@_write_op
 def delete_reward(reward_id):
     ws = _reward_ws()
     idx = _find_row_index(ws, REWARD_HEADERS, reward_id)
