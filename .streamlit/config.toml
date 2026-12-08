@@ -1,8 +1,8 @@
-# 莫蘭迪色系主題（低飽和、帶灰的暖色）
+# 配色：霧灰藍 7A848D／999EA2／93939B、鼠尾草灰綠 CCD2CC、亞麻米 DBD2C9、灰玫瑰 976666／C09D9B、淺灰 BEBEBE
 [theme]
 base = "light"
-primaryColor = "#9A7B73"            # 灰玫瑰褐：按鈕、選取中的選項
-backgroundColor = "#F3EFEA"         # 燕麥米
-secondaryBackgroundColor = "#E4DDD4" # 亞麻灰：輸入框、表格底
-textColor = "#4B4540"               # 暖灰炭
+primaryColor = "#976666"             # 灰玫瑰：主要按鈕、選取中的選項
+backgroundColor = "#DBD2C9"          # 亞麻米：整頁底色
+secondaryBackgroundColor = "#CCD2CC" # 鼠尾草灰綠：輸入框、表格底
+textColor = "#3F454B"                # 由 7A848D 加深的炭灰藍：文字
 font = "sans serif"

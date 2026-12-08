@@ -1781,18 +1781,19 @@ def _inject_ui_scale(level):
         div[data-testid="stRadio"] div[role="radiogroup"] label p {{ font-size: 1.1rem !important; }}
         div[data-testid="stRadio"] div[role="radiogroup"] label {{ padding: 0.25rem 0.5rem; }}
         button p, .stButton button {{ font-size: 1rem !important; }}
-        /* 莫蘭迪色系：標題、卡片、按鈕、提示框都用低飽和灰調 */
-        h1, h2, h3, h4 {{ color: #6A5D55 !important; }}
-        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #D5CBC0 !important; background: #F8F5F1; border-radius: 14px; }}
+        /* 配色：7A848D 999EA2 93939B 霧灰藍／CCD2CC 鼠尾草／DBD2C9 亞麻米／976666 C09D9B 灰玫瑰／BEBEBE 淺灰 */
+        h1, h2, h3, h4 {{ color: #976666 !important; }}
+        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #BEBEBE !important; background: #E6DFD7; border-radius: 14px; }}
         .stButton button, .stDownloadButton button, button[kind="secondaryFormSubmit"], button[kind="primaryFormSubmit"] {{
-            border-radius: 10px; border: 1px solid #CFC4B8; background: #EBE4DB; color: #5A4F48; }}
-        .stButton button:hover, .stDownloadButton button:hover {{ border-color: #9A7B73; color: #7C5F57; background: #E4DACF; }}
-        button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: #9A7B73 !important; color: #FBF8F4 !important; border-color: #9A7B73 !important; }}
+            border-radius: 10px; border: 1px solid #999EA2; background: #CCD2CC; color: #3F454B; }}
+        .stButton button:hover, .stDownloadButton button:hover {{ border-color: #976666; color: #5E4141; background: #C09D9B; }}
+        button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: #976666 !important; color: #F4EFEA !important; border-color: #976666 !important; }}
         div[data-testid="stAlert"] {{ border-radius: 12px; }}
-        div[data-testid="stAlertContentInfo"], div[data-baseweb="notification"][kind="info"] {{ color: #4F5E63; }}
-        div[data-testid="stMetricValue"] {{ color: #7C6A60; }}
-        div[data-testid="stExpander"] details {{ border-color: #D5CBC0 !important; border-radius: 12px; background: #F8F5F1; }}
-        input, textarea, div[data-baseweb="select"] > div {{ border-radius: 10px !important; }}
+        div[data-testid="stMetricValue"] {{ color: #976666; }}
+        div[data-testid="stMetricLabel"], div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] p {{ color: #5F6972 !important; opacity: 1 !important; }}
+        div[data-testid="stExpander"] details {{ border-color: #BEBEBE !important; border-radius: 12px; background: #E6DFD7; }}
+        input, textarea, div[data-baseweb="select"] > div {{ border-radius: 10px !important; border-color: #999EA2 !important; }}
+        div[data-testid="stRadio"] label:hover p {{ color: #976666; }}
         </style>""",
         unsafe_allow_html=True,
     )
