@@ -1,8 +1,8 @@
-# 配色：霧灰藍 7A848D／999EA2／93939B、鼠尾草灰綠 CCD2CC、亞麻米 DBD2C9、灰玫瑰 976666／C09D9B、淺灰 BEBEBE
+# 寶寶色系（粉彩）：奶油白底、寶寶粉、寶寶藍、鵝黃、薄荷、薰衣草
 [theme]
 base = "light"
-primaryColor = "#976666"             # 灰玫瑰：主要按鈕、選取中的選項
-backgroundColor = "#E7E0D8"          # 亞麻米（DBD2C9 調亮一階）：整頁底色
-secondaryBackgroundColor = "#D9DED8" # 鼠尾草灰綠（CCD2CC 調亮一階）：輸入框、表格底
-textColor = "#3F454B"                # 由 7A848D 加深的炭灰藍：文字
+primaryColor = "#F08FA8"             # 寶寶粉：主要按鈕、選取中的選項
+backgroundColor = "#FFF8F3"          # 奶油白：整頁底色
+secondaryBackgroundColor = "#E8F3FA" # 寶寶藍（很淡）：輸入框、表格底
+textColor = "#5B5560"                # 柔灰紫：文字
 font = "sans serif"
