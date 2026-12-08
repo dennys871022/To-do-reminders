@@ -1768,8 +1768,29 @@ def _show_friendly_error(err):
         st.code(f"{type(err).__name__}: {str(err)[:300]}")
 
 
+UI_SCALES = {"標準": 100, "大": 115, "特大": 130}
+
+
+def _inject_ui_scale(level):
+    """放大整個畫面的字（Streamlit 的元件大小都跟著 rem 走），上方頁面切換列再多放大一點。"""
+    pct = UI_SCALES.get(level, 115)
+    st.markdown(
+        f"""<style>
+        html {{ font-size: {pct}% !important; }}
+        div[role="radiogroup"][aria-orientation="horizontal"] label p,
+        div[data-testid="stRadio"] div[role="radiogroup"] label p {{ font-size: 1.1rem !important; }}
+        div[data-testid="stRadio"] div[role="radiogroup"] label {{ padding: 0.25rem 0.5rem; }}
+        button p, .stButton button {{ font-size: 1rem !important; }}
+        </style>""",
+        unsafe_allow_html=True,
+    )
+
+
 def main():
     _init_state()
+    if "ui_scale" not in st.session_state:
+        st.session_state["ui_scale"] = "大"
+    _inject_ui_scale(st.session_state["ui_scale"])
 
     head_l, head_m, head_r = st.columns([5, 2, 1])
     head_l.title("🏗️ 營造管理系統")
@@ -1780,6 +1801,8 @@ def main():
             if "user" in st.query_params:
                 del st.query_params["user"]
             st.rerun()
+    head_r.selectbox("字體大小", list(UI_SCALES), key="ui_scale", label_visibility="collapsed",
+                     help="調整畫面文字大小：標準／大／特大")
     if head_r.button("🔄 重新整理", help="從雲端重新讀取最新資料。如果你剛剛直接在 Google 試算表裡改了資料，按這個才會立刻看到。"):
         data_store.clear_all_caches()
         st.rerun()
