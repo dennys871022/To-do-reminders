@@ -1781,6 +1781,18 @@ def _inject_ui_scale(level):
         div[data-testid="stRadio"] div[role="radiogroup"] label p {{ font-size: 1.1rem !important; }}
         div[data-testid="stRadio"] div[role="radiogroup"] label {{ padding: 0.25rem 0.5rem; }}
         button p, .stButton button {{ font-size: 1rem !important; }}
+        /* 莫蘭迪色系：標題、卡片、按鈕、提示框都用低飽和灰調 */
+        h1, h2, h3, h4 {{ color: #6A5D55 !important; }}
+        div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: #D5CBC0 !important; background: #F8F5F1; border-radius: 14px; }}
+        .stButton button, .stDownloadButton button, button[kind="secondaryFormSubmit"], button[kind="primaryFormSubmit"] {{
+            border-radius: 10px; border: 1px solid #CFC4B8; background: #EBE4DB; color: #5A4F48; }}
+        .stButton button:hover, .stDownloadButton button:hover {{ border-color: #9A7B73; color: #7C5F57; background: #E4DACF; }}
+        button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: #9A7B73 !important; color: #FBF8F4 !important; border-color: #9A7B73 !important; }}
+        div[data-testid="stAlert"] {{ border-radius: 12px; }}
+        div[data-testid="stAlertContentInfo"], div[data-baseweb="notification"][kind="info"] {{ color: #4F5E63; }}
+        div[data-testid="stMetricValue"] {{ color: #7C6A60; }}
+        div[data-testid="stExpander"] details {{ border-color: #D5CBC0 !important; border-radius: 12px; background: #F8F5F1; }}
+        input, textarea, div[data-baseweb="select"] > div {{ border-radius: 10px !important; }}
         </style>""",
         unsafe_allow_html=True,
     )
@@ -1792,7 +1804,7 @@ def main():
         st.session_state["ui_scale"] = "大"
     _inject_ui_scale(st.session_state["ui_scale"])
 
-    head_l, head_m, head_r = st.columns([5, 2, 1])
+    head_l, head_m, head_r = st.columns([4, 2, 2])
     head_l.title("🏗️ 營造管理系統")
     if st.session_state.operator:
         head_m.markdown(f"👤 **{st.session_state.operator}**")

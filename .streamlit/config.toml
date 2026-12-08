@@ -1,0 +1,8 @@
+# 莫蘭迪色系主題（低飽和、帶灰的暖色）
+[theme]
+base = "light"
+primaryColor = "#9A7B73"            # 灰玫瑰褐：按鈕、選取中的選項
+backgroundColor = "#F3EFEA"         # 燕麥米
+secondaryBackgroundColor = "#E4DDD4" # 亞麻灰：輸入框、表格底
+textColor = "#4B4540"               # 暖灰炭
+font = "sans serif"
