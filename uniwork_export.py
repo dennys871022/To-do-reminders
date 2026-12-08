@@ -219,6 +219,7 @@ def _export_month(page, guard, month, report):
 
 ROW_RE = re.compile(r"(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})(?:\s*\+\s*(\d+(?:\.\d+)?)\s*H)?")
 ID_RE = re.compile(r"(?<!\d)(\d{4,12})\s+0\d{8,9}(?!\d)")
+SITE_DAYS_OK = set()  # 網站加班「確實讀到資料」的日期；沒在裡面的日子不可拿打卡推算去蓋掉舊值
 SITE_OT = {}  # {(日期 ISO, 網站員工編號): 網站顯示的加班時數}；run_months 每次會重填
 
 
@@ -248,6 +249,8 @@ def _read_overtime_days(page, month, report):
             got = parse_status_rows(texts)
             for sid, ot in got.items():
                 SITE_OT[(d.isoformat(), sid)] = ot
+            if got:
+                SITE_DAYS_OK.add(d.isoformat())
             n_days += 1
         except Exception as e:
             n_fail += 1
@@ -260,6 +263,7 @@ def run_months(login_url, months, headed, read_overtime=True):
     """登入一次，依序匯出多個月份。回傳 {月份: 檔案路徑 或 None}。
     read_overtime=True 時另外唯讀抓網站顯示的加班時數放進 SITE_OT。"""
     SITE_OT.clear()
+    SITE_DAYS_OK.clear()
     user, pw, login_url = get_credentials(login_url)
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()

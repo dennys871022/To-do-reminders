@@ -90,6 +90,22 @@ def process_month(month, path, workers):
         _notify_failure(f"{month} 匯出檔格式和預期不同，已停止寫入")
         return None
     records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers, site_ot=dict(uniwork_export.SITE_OT))
+    # 網站加班沒讀到的日子（讀取失敗／頁面沒資料）：已有 uniwork 寫入的舊值就保留，
+    # 不要用「打卡推算」的值去蓋掉先前依網站算好的正確工時
+    ok_days = uniwork_export.SITE_DAYS_OK
+    existing = {(str(r["date"]), str(r["worker_id"])): r["hours"] for r in data_store._workhour_ws().get_all_records(expected_headers=data_store.WORKHOUR_HEADERS)
+                if str(r.get("source", "")).startswith("uniwork") and str(r["date"]).startswith(month)}
+    kept = 0
+    for i, rec in enumerate(records):
+        old = existing.get((rec[0], str(rec[1])))
+        if rec[0] not in ok_days and old not in (None, ""):
+            try:
+                records[i] = (rec[0], rec[1], float(old)) + tuple(rec[3:])
+                kept += 1
+            except (TypeError, ValueError):
+                pass
+    if kept:
+        print(f"{month}：{kept} 筆網站加班沒讀到，保留原有工時")
     # 以最新匯出檔為準：覆蓋舊值，並移除最新檔案已不存在的舊列
     n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month)
     print(f"{month}：新增 {n_new}、覆蓋 {n_upd}、移除 {n_del} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
@@ -147,6 +163,9 @@ def main(if_needed=False):
         except Exception as e:
             paths = {m: None for m in months}
             print(f"匯出階段發生錯誤：{type(e).__name__}" + ("" if os.environ.get("GITHUB_ACTIONS") else f": {e}"))
+        if any(paths.values()) and not uniwork_export.SITE_DAYS_OK and today.day > 1:
+            print("網站加班一天都沒讀到：沿用已存的工時，沒有已存值的日子暫用打卡推算")
+            _notify_failure("網站加班讀取不到（可能網站改版），這次已沿用原有工時，請檢查")
         for month in months:
             try:
                 res = process_month(month, paths.get(month), workers)
