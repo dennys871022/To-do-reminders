@@ -227,9 +227,10 @@ def _overlapping_assignments(all_dispatches, todos_by_id, start_date, end_date, 
             entries = result.setdefault(w, [])
             entry = next((x for x in entries if x["todo"]["id"] == t["id"]), None)
             if entry is None:
-                entry = {"todo": t, "ranges": []}
+                entry = {"todo": t, "ranges": [], "shifts": set()}
                 entries.append(entry)
-            entry["ranges"].append(_fmt_range(d["start_date"], d["end_date"]))
+            entry["shifts"] |= data_store.shift_set(d.get("shift", ""))
+            entry["ranges"].append(_fmt_range(d["start_date"], d["end_date"]) + data_store.shift_suffix(d.get("shift", "")))
     return result
 
 
@@ -245,12 +246,14 @@ def _describe_assignments(entries):
     return "；".join(parts)
 
 
-def _block_reason(entries, picked_todo_id, new_shareable):
+def _block_reason(entries, picked_todo_id, new_shareable, new_shifts=None):
     """這位移工能不能指派給目前這筆事項？可以就回傳 None，不行就回傳原因。
     規則：① 同一筆事項不能重複安排同一位移工；
           ② 只有「兩筆都不可共用」的安排才算衝突；只要其中一筆標記了「可共用」，就可以疊在一起。
     第 ② 點刻意設計成「跟誰先排無關」：先排獨占的事項 X、再把可共用的 S 疊上去，
     和先排 S 再排 X，結果一樣；否則之後回頭編輯 X 時，會被已經合法疊上去的 S 判成衝突而存不了。"""
+    if new_shifts is not None:  # 只有「時段有重疊」的安排才算衝突（上午做 A、下午做 B 不衝突）
+        entries = [x for x in entries if x.get("shifts", set(data_store.SHIFT_OPTIONS)) & new_shifts]
     if any(x["todo"]["id"] == picked_todo_id for x in entries):
         return "本事項這段期間已安排過這位移工"
     if not new_shareable:
@@ -278,6 +281,8 @@ def _notify_discord_dispatch(todo, dispatch):
         if todo.get("engineer"):
             lines.append(f"指派人：{todo['engineer']}")
         lines.append(f"派工日期：{rng}")
+        if data_store.split_shifts(dispatch.get("shift", "")):
+            lines.append(f"時段：{data_store.join_shifts(data_store.split_shifts(dispatch['shift']))}")
         lines.append(f"移工：{dispatch['workers']}")
         images = [(todo["task"], todo["image_url"])] if todo.get("image_url") else None
         _send_discord_async("\n".join(lines), images=images)
@@ -285,7 +290,7 @@ def _notify_discord_dispatch(todo, dispatch):
         traceback.print_exc()
 
 
-def _notify_discord_dispatch_update(todo, old, new_start, new_end, new_workers, partial):
+def _notify_discord_dispatch_update(todo, old, new_start, new_end, new_workers, partial, new_shift=""):
     """修改派工紀錄（臨時換人、調整日期）後，在背景發一則 Discord 通知，讓大家知道有異動。"""
     try:
         old_rng = _fmt_range(old["start_date"], old["end_date"])
@@ -297,12 +302,14 @@ def _notify_discord_dispatch_update(todo, old, new_start, new_end, new_workers, 
         ]
         if todo.get("location"):
             lines.append(f"地點：{todo['location']}")
+        old_sh = data_store.shift_suffix(old.get("shift", ""))
+        new_sh = data_store.shift_suffix(new_shift)
         if partial:
-            lines.append(f"原本（{old_rng}）：{old['workers']}")
-            lines.append(f"其中 {new_rng} 改為：{'、'.join(new_workers)}（其餘日期維持原樣）")
+            lines.append(f"原本（{old_rng}）：{old['workers']}{old_sh}")
+            lines.append(f"其中 {new_rng} 改為：{'、'.join(new_workers)}{new_sh}（其餘日期維持原樣）")
         else:
-            lines.append(f"原本：{old_rng}　{old['workers']}")
-            lines.append(f"改為：{new_rng}　{'、'.join(new_workers)}")
+            lines.append(f"原本：{old_rng}　{old['workers']}{old_sh}")
+            lines.append(f"改為：{new_rng}　{'、'.join(new_workers)}{new_sh}")
         _send_discord_async("\n".join(lines))
     except Exception:
         traceback.print_exc()
@@ -654,7 +661,7 @@ def render_todo_tab():
                 st.write("**派工紀錄：**")
                 for d in dispatches:
                     rng = d["start_date"] if d["start_date"] == d["end_date"] else f"{d['start_date']}~{d['end_date']}"
-                    st.caption(f"　{rng}：{d['workers']}")
+                    st.caption(f"　{rng}：{d['workers']}{data_store.shift_suffix(d.get('shift', ''))}")
             elif not data_store.is_remind_only(t):
                 st.caption("尚未安排移工，請到「👷 移工指派」分頁指派。")
 
@@ -689,21 +696,23 @@ def _plan_copy(src_s, dst, all_dispatches, todos_by_id, absences):
             skipped.append(f"「{t['task']}」：{dst_s} 不在事項期間（{_fmt_range(t['start_date'], t['end_date'])}）內")
             continue
         ok = []
+        d_shift = d.get("shift", "")
         for w in data_store.split_workers(d.get("workers", "")):
-            if (t["id"], w) in seen:
+            if (t["id"], w, d_shift) in seen:
                 continue
-            seen.add((t["id"], w))
+            seen.add((t["id"], w, d_shift))
             if w in dst_absent:
                 skipped.append(f"「{t['task']}」的 {w}：目標日休假／回國")
                 continue
-            reason = _block_reason(dst_assign.get(w, []), t["id"], data_store.is_shareable(t))
+            reason = _block_reason(dst_assign.get(w, []), t["id"], data_store.is_shareable(t),
+                                   data_store.shift_set(d_shift))
             if reason:
                 skipped.append(f"「{t['task']}」的 {w}：{reason}")
                 continue
             ok.append(w)
-            dst_assign.setdefault(w, []).append({"todo": t, "ranges": [dst_s]})
+            dst_assign.setdefault(w, []).append({"todo": t, "ranges": [dst_s], "shifts": data_store.shift_set(d_shift)})
         if ok:
-            to_add.append((t, ok))
+            to_add.append((t, ok, d_shift))
     return to_add, skipped
 
 
@@ -722,8 +731,8 @@ def render_copy_dispatch(todos_by_id, all_dispatches):
             return
         if to_add:
             st.markdown(f"**會複製到 {dst} 的派工：**")
-            for t, ws in to_add:
-                st.write(f"・{t['task']}：{'、'.join(ws)}")
+            for t, ws, sh in to_add:
+                st.write(f"・{data_store.shift_task_label(t['task'], sh)}：{'、'.join(ws)}")
         if skipped:
             st.warning("以下不會複製（請之後手動安排）：\n" + "\n".join(f"・{x}" for x in skipped))
         if to_add and st.button(f"確認複製到 {dst}", key="copy_confirm"):
@@ -731,10 +740,10 @@ def render_copy_dispatch(todos_by_id, all_dispatches):
                 st.info("偵測到重複送出，已略過。")
                 return
             with st.spinner("複製中，請稍候…"):
-                data_store.add_dispatches([(t["id"], str(dst), str(dst), data_store.join_workers(ws)) for t, ws in to_add],
+                data_store.add_dispatches([(t["id"], str(dst), str(dst), data_store.join_workers(ws), sh) for t, ws, sh in to_add],
                                            operator=st.session_state.get("operator", ""))
             _audit("複製派工", f"{src} → {dst}", f"{len(to_add)} 個事項")
-            lines = [f"📋 **複製派工**　{src} → {dst}"] + [f"・{t['task']}：{'、'.join(ws)}" for t, ws in to_add]
+            lines = [f"📋 **複製派工**　{src} → {dst}"] + [f"・{data_store.shift_task_label(t['task'], sh)}：{'、'.join(ws)}" for t, ws, sh in to_add]
             _send_discord_async("\n".join(lines))
             _flash(f"✅ 已複製 {len(to_add)} 個事項的派工到 {dst}" + (f"（另有 {len(skipped)} 項略過）" if skipped else ""))
             st.rerun()
@@ -742,7 +751,7 @@ def render_copy_dispatch(todos_by_id, all_dispatches):
 
 def render_worker_week_tab():
     st.subheader("📆 移工週表")
-    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有 🔁 代表同時做多件）。")
+    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有選時段的會標「上午／下午／加班」；🔁 代表同一時段同時做多件）。")
     today = datetime_now_taipei_date()
     start = st.date_input("起始日期（往後顯示 7 天）", value=today, key="week_start")
     days = [start + timedelta(days=i) for i in range(7)]
@@ -761,20 +770,24 @@ def render_worker_week_tab():
         for ds_ in day_s:
             if d["start_date"] <= ds_ <= d["end_date"]:
                 for w in data_store.split_workers(d.get("workers", "")):
-                    cell.setdefault(w, {x: [] for x in day_s})[ds_].append(t["task"])
+                    cell.setdefault(w, {x: [] for x in day_s})[ds_].append((t["task"], d.get("shift", "")))
 
     wd = data_store.WEEKDAY_NAMES
     rows = []
     for w, per_day in cell.items():
         row = {"移工": w}
         for d, ds_ in zip(days, day_s):
-            tasks = per_day[ds_]
+            entries_ = per_day[ds_]
+            tasks = [data_store.shift_task_label(tk, sh) for tk, sh in entries_]
+            # 🔁＝同一時段同時做多件（上午做 A、下午做 B 不算同時）
+            overlap = any(data_store.shift_set(a_[1]) & data_store.shift_set(b_[1])
+                          for i_, a_ in enumerate(entries_) for b_ in entries_[i_ + 1:])
             off = bool(data_store.absent_workers_on([a for a in absences if a["worker"] == w], ds_, ds_))
             text = ""
             if off:
                 text = "🏖️休" + ("（⚠️已排班：" + "、".join(tasks) + "）" if tasks else "")
             elif tasks:
-                text = ("🔁 " if len(tasks) > 1 else "") + "、".join(tasks)
+                text = ("🔁 " if overlap else "") + "、".join(tasks)
             row[f"{d.month}/{d.day}（{wd[d.weekday()]}）"] = text
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
@@ -824,7 +837,7 @@ def render_dispatch_assignment_tab():
         picked_id = editing_dispatch["todo_id"]
         st.info(
             f"✏️ 正在編輯派工紀錄：{_fmt_range(editing_dispatch['start_date'], editing_dispatch['end_date'])}　"
-            f"{editing_dispatch['workers']}"
+            f"{editing_dispatch['workers']}{data_store.shift_suffix(editing_dispatch.get('shift', ''))}"
         )
         st.selectbox(
             "代辦事項（編輯中不能更換）", ids, index=ids.index(picked_id),
@@ -892,6 +905,15 @@ def render_dispatch_assignment_tab():
             d_start = st.date_input("派工日期（只有這一天生效）", value=init_s, min_value=todo_start, max_value=todo_end, key=f"dispatch_single_date_{picked_id}_{edit_key}")
             d_end = d_start
 
+    # ---- 派工時段（上午／下午／加班可複選；都不選＝整天）
+    picked_shifts = st.multiselect(
+        "時段（可複選；不選＝整天）", data_store.SHIFT_OPTIONS,
+        default=data_store.split_shifts(editing_dispatch.get("shift", "")) if editing_dispatch else [],
+        key=f"dispatch_shift_{edit_key}",
+        help="例如 FDA 借工只做下午和加班，就選「下午」「加班」；其他地方（總表、週表、工時）會顯示成「下午FDA借工、加班FDA借工」。")
+    shift_str = data_store.join_shifts(picked_shifts)
+    new_shifts = data_store.shift_set(shift_str)
+
     # ---- 每位移工在這段期間「已經有的安排」，以及能不能再派給這筆事項
     assignments = _overlapping_assignments(
         all_dispatches, todos_by_id, d_start, d_end,
@@ -899,7 +921,7 @@ def render_dispatch_assignment_tab():
     )
     blocked = {}
     for w, entries in assignments.items():
-        reason = _block_reason(entries, picked_id, new_shareable)
+        reason = _block_reason(entries, picked_id, new_shareable, new_shifts)
         if reason:
             blocked[w] = reason
 
@@ -972,7 +994,7 @@ def render_dispatch_assignment_tab():
         elif conflicts:
             st.error("這些移工在這段期間與其他安排衝突：" + "、".join(f"{w}（{blocked[w]}）" for w in conflicts))
         elif _is_duplicate_submit((
-            "dispatch", edit_key, picked_id, str(d_start), str(d_end), tuple(selected), partial,
+            "dispatch", edit_key, picked_id, str(d_start), str(d_end), tuple(selected), partial, shift_str,
         )):
             st.info("偵測到重複送出（10 秒內內容完全相同），已略過，沒有重複處理。")
         else:
@@ -981,21 +1003,22 @@ def render_dispatch_assignment_tab():
                 with st.spinner("更新中，請稍候…"):
                     if partial:
                         data_store.replace_dispatch_segment(editing_dispatch["id"], str(d_start), str(d_end), workers_str,
-                                                                operator=st.session_state.get("operator", ""))
+                                                                operator=st.session_state.get("operator", ""),
+                                                                new_shift=shift_str)
                     else:
                         data_store.update_dispatch(editing_dispatch["id"], str(d_start), str(d_end), workers_str,
-                                                   operator=st.session_state.get("operator", ""))
+                                                   operator=st.session_state.get("operator", ""), shift=shift_str)
                 st.session_state.editing_dispatch_id = None
                 _audit("更新派工" + ("（部分日期）" if partial else ""), todo["task"],
-                       f"{_fmt_range(editing_dispatch['start_date'], editing_dispatch['end_date'])} {editing_dispatch['workers']} → {_fmt_range(str(d_start), str(d_end))} {workers_str}")
-                _flash(f"✅ 已更新派工：{_fmt_range(str(d_start), str(d_end))}　{'、'.join(selected)}")
-                _notify_discord_dispatch_update(todo, editing_dispatch, d_start, d_end, selected, partial)
+                       f"{_fmt_range(editing_dispatch['start_date'], editing_dispatch['end_date'])} {editing_dispatch['workers']}{data_store.shift_suffix(editing_dispatch.get('shift', ''))} → {_fmt_range(str(d_start), str(d_end))} {workers_str}{data_store.shift_suffix(shift_str)}")
+                _flash(f"✅ 已更新派工：{_fmt_range(str(d_start), str(d_end))}　{'、'.join(selected)}{data_store.shift_suffix(shift_str)}")
+                _notify_discord_dispatch_update(todo, editing_dispatch, d_start, d_end, selected, partial, shift_str)
             else:
                 with st.spinner("指派中，請稍候…"):
                     record = data_store.add_dispatch(todo["id"], str(d_start), str(d_end), workers_str,
-                                                    operator=st.session_state.get("operator", ""))
-                _audit("新增派工", todo["task"], f"{_fmt_range(str(d_start), str(d_end))} {workers_str}")
-                _flash(f"✅ 已指派：{'、'.join(selected)}")
+                                                    operator=st.session_state.get("operator", ""), shift=shift_str)
+                _audit("新增派工", todo["task"], f"{_fmt_range(str(d_start), str(d_end))} {workers_str}{data_store.shift_suffix(shift_str)}")
+                _flash(f"✅ 已指派：{'、'.join(selected)}{data_store.shift_suffix(shift_str)}")
                 _notify_discord_dispatch(todo, record)
             st.rerun()
 
@@ -1012,14 +1035,14 @@ def render_dispatch_assignment_tab():
     for d in dispatches_for_todo:
         rng = _fmt_range(d["start_date"], d["end_date"])
         c1, c2, c3 = st.columns([5, 1, 1])
-        c1.write(f"**{rng}**：{d['workers']}　👤 派工人：{_dispatch_by(d)}")
+        c1.write(f"**{rng}**：{d['workers']}{data_store.shift_suffix(d.get('shift', ''))}　👤 派工人：{_dispatch_by(d)}")
         if c2.button("✏️ 編輯", key=f"edit_dispatch_{d['id']}"):
             st.session_state.editing_dispatch_id = d["id"]
             st.rerun()
         if c3.button("刪除", key=f"del_dispatch_{d['id']}"):
             with st.spinner("刪除中…"):
                 data_store.delete_dispatch(d["id"])
-            _audit("刪除派工", todo["task"], f"{rng} {d['workers']}")
+            _audit("刪除派工", todo["task"], f"{rng} {d['workers']}{data_store.shift_suffix(d.get('shift', ''))}")
             _flash(f"已刪除 {rng} 的派工紀錄")
             st.rerun()
 
@@ -1091,9 +1114,15 @@ def render_dispatch_tab():
     # 同一位移工當天同時出現在不只一個工項（共用），特別標出來方便一眼看到
     worker_tasks = {}
     for entry in merged_entries:
-        for w in entry["workers"]:
-            worker_tasks.setdefault(w, []).append(entry["todo"]["task"])
-    shared_today = {w: ts for w, ts in worker_tasks.items() if len(ts) > 1}
+        for rec_ in entry["recs"]:
+            for w in data_store.split_workers(rec_.get("workers", "")):
+                worker_tasks.setdefault(w, []).append((entry["todo"]["task"], rec_.get("shift", "")))
+    shared_today = {}
+    for w, items in worker_tasks.items():  # 上午做 A、下午做 B 不算同時；同一時段做兩件才標 🔁
+        hit = [(a_, b_) for i_, a_ in enumerate(items) for b_ in items[i_ + 1:]
+               if a_[0] != b_[0] and data_store.shift_set(a_[1]) & data_store.shift_set(b_[1])]
+        if hit:
+            shared_today[w] = sorted({data_store.shift_task_label(tk, sh) for tk, sh in items})
     if shared_today:
         st.info("🔁 當天同時支援多個工項的移工：" + "；".join(
             f"{w}（{'、'.join(ts)}）" for w, ts in sorted(shared_today.items())
@@ -1110,13 +1139,18 @@ def render_dispatch_tab():
             workers_text = "、".join(sorted(entry["workers"])) if entry["workers"] else "－"
 
             with st.container(border=True):
-                st.markdown(f"{icon} **{t['task']}**{'　🔁 可共用' if data_store.is_shareable(t) else ''}{'　（已完成）' if completed else ''}")
+                rec_shifts = [d.get("shift", "") for d in entry["recs"]]
+                title_task = t["task"]
+                if rec_shifts and all(data_store.split_shifts(x) for x in rec_shifts):  # 全部都有指定時段才改顯示
+                    union = {x for sh in rec_shifts for x in data_store.split_shifts(sh)}
+                    title_task = data_store.shift_task_label(t["task"], data_store.join_shifts(union))
+                st.markdown(f"{icon} **{title_task}**{'　🔁 可共用' if data_store.is_shareable(t) else ''}{'　（已完成）' if completed else ''}")
                 st.write(f"工項／類型：{t['work_item']}／{t['type']}　　地點：{t.get('location') or '－'}")
                 if t.get("engineer"):
                     st.write(f"指派人：{t['engineer']}")
                 st.write(f"移工：{workers_text}")
                 for d in entry["recs"]:
-                    st.caption(f"　└ {d['workers']}　👤 派工人：{_dispatch_by(d)}")
+                    st.caption(f"　└ {d['workers']}{data_store.shift_suffix(d.get('shift', ''))}　👤 派工人：{_dispatch_by(d)}")
 
     dispatched_todo_ids = set(by_todo.keys())
 
@@ -1166,6 +1200,9 @@ def _worker_usage(todos, dispatches_by_todo, period_start=None, period_end=None)
             if e_ < s_:
                 continue
             days = (e_ - s_).days + 1
+            n_sh = len(data_store.split_shifts(d.get("shift", "")))
+            if n_sh:  # 有指定時段：上午／下午／加班各算 0.5 人日，一天最多算 1
+                days = days * min(1.0, 0.5 * n_sh)
             for w in data_store.split_workers(d.get("workers", "")):
                 recs.append((t, w, days))
     return recs
@@ -1175,7 +1212,7 @@ def _render_worker_usage(filtered, dispatches_by_todo, work_item_filter):
     """選好工項（上面的篩選）後，統計這些事項總共用了多少移工。"""
     with st.expander("👷 移工使用量統計（人日）", expanded=(work_item_filter != "全部")):
         st.caption(
-            "依上方篩選的事項統計。**人日**＝一位移工派工一天（含頭尾每一天，不扣假日）。"
+            "依上方篩選的事項統計。**人日**＝一位移工派工一天（含頭尾每一天，不扣假日）；有指定時段的派工，上午／下午／加班各算 0.5（一天最多 1）。"
             "統計歸在事項建立時選的「工項」底下，例如工項選「土方」，它下面所有類型（含土方檢驗）的派工都算在一起。")
         pc1, pc2 = st.columns(2)
         p_from = pc1.date_input("只計算這天以後的派工（選填）", value=None, key="history_usage_from")
@@ -1198,7 +1235,7 @@ def _render_worker_usage(filtered, dispatches_by_todo, work_item_filter):
         } for t, w, d in recs])
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("總人日", int(df["人日"].sum()))
+        m1.metric("總人日", f"{df['人日'].sum():g}")
         m2.metric("不重複移工人數", df["移工"].nunique())
         m3.metric("有派工的事項數", df["事項"].nunique())
 
@@ -1373,6 +1410,30 @@ def _worker_table():
     return [(data_store.worker_id_of(w), data_store.worker_name_of(w), w) for w in data_store.get_options("worker")]
 
 
+def _assignment_labels(start, end, partial_only=False):
+    """{(日期, 工號): [『下午FDA借工』, ...]}：這段日期內每位移工被派去做的事項（有選時段的會加上時段）。
+    partial_only=True 時只收有指定時段的派工（整天的不收）。"""
+    todos_by_id = {t["id"]: t for t in data_store.get_todos()}
+    out = {}
+    for d in data_store.get_dispatches():
+        t = todos_by_id.get(d["todo_id"])
+        s_, e_ = _safe_date(d.get("start_date")), _safe_date(d.get("end_date"))
+        if t is None or not s_ or not e_ or e_ < start or s_ > end:
+            continue
+        sh = d.get("shift", "")
+        if partial_only and not data_store.split_shifts(sh):
+            continue
+        label = data_store.shift_task_label(t["task"], sh)
+        day = max(s_, start)
+        while day <= min(e_, end):
+            for w in data_store.split_workers(d.get("workers", "")):
+                lst = out.setdefault((day.isoformat(), data_store.worker_id_of(w)), [])
+                if label not in lst:
+                    lst.append(label)
+            day += timedelta(days=1)
+    return out
+
+
 def _month_notes(year, month, workers):
     """每人每天的備註：休假／回國（來自休假登記）＋獎勵原因。回傳 {(日期, 工號): 文字}。"""
     import calendar
@@ -1395,6 +1456,12 @@ def _month_notes(year, month, workers):
         if reason:
             key = (str(r["date"]), str(r["worker_id"]))
             notes[key] = (notes[key] + "；" if key in notes else "") + f"獎勵：{reason}"
+    # 有指定時段的派工（例如「下午FDA借工、加班FDA借工」）也寫進備註；整天的派工是預設，不寫
+    try:
+        for key, labels in _assignment_labels(date(year, month, 1), date(year, month, ndays), partial_only=True).items():
+            notes[key] = (notes[key] + "；" if key in notes else "") + "、".join(labels)
+    except Exception:
+        traceback.print_exc()
     return notes
 
 
@@ -1419,6 +1486,7 @@ def render_hours_tab():
             if str(r["date"]) == ds:
                 r_map[str(r["worker_id"])] = r_map.get(str(r["worker_id"]), 0) + (work_hours._num(r["hours"]) or 0)
         absent = data_store.absent_workers_on(data_store.get_absences(), ds, ds)
+        assigned = _assignment_labels(day, day)
         rows = []
         for wid, n, w in workers:
             rec = day_recs.get(wid)
@@ -1428,6 +1496,7 @@ def render_hours_tab():
             rows.append({"工號": wid, "姓名": n, "打卡": punch,
                          "加班": f"＋{work_hours._num(ot)}H" if h is not None and ot else ("" if h is None else "－"),
                          "實際工時": h, "獎勵時數": r_map.get(wid) or None,
+                         "派工": "、".join(assigned.get((ds, wid), [])),
                          "備註": "休假／回國" if w in absent else ("" if h is not None else "尚無工時")})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         missing = [r["姓名"] for r in rows if r["實際工時"] is None and r["備註"] == "尚無工時"]

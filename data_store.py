@@ -51,7 +51,9 @@ TODO_HEADERS = [
 EXP_HEADERS = ["id", "work_item", "source", "details", "mistakes", "created_at"]
 OPTION_HEADERS = ["category", "value"]
 DISPATCH_HEADERS = ["id", "todo_id", "start_date", "end_date", "workers", "created_at",
-                    "created_by", "updated_by"]
+                    "created_by", "updated_by", "shift"]
+# 派工時段：shift 空白＝整天；否則是 SHIFT_OPTIONS 的複選，用「、」連接（例如「下午、加班」）
+SHIFT_OPTIONS = ["上午", "下午", "加班"]
 # 移工休假／回國：一筆紀錄＝一位移工在某段日期（含頭尾）不能派工
 # weekdays：空白＝連續休假（start~end 每一天都休）；填 "6" 或 "5,6"（週一=0 … 週日=6）＝在 start~end
 # 這段期間內「每週固定」這幾天休（例如每週日休）。
@@ -569,6 +571,33 @@ def get_dispatches():
     return _dispatch_ws().get_all_records(expected_headers=DISPATCH_HEADERS)
 
 
+def split_shifts(shift_str):
+    """'下午、加班' → ['下午','加班']（固定照 上午→下午→加班 排序）；空白＝整天＝[]。"""
+    got = {x.strip() for x in str(shift_str or "").replace(",", "、").split("、")}
+    return [x for x in SHIFT_OPTIONS if x in got]
+
+
+def join_shifts(shifts):
+    return "、".join(x for x in SHIFT_OPTIONS if x in set(shifts or []))
+
+
+def shift_set(shift_str):
+    """用來判斷時段有沒有重疊：整天（沒選）＝三個時段全佔。"""
+    return set(split_shifts(shift_str)) or set(SHIFT_OPTIONS)
+
+
+def shift_task_label(task, shift_str):
+    """顯示用：整天→『FDA借工』；選了時段→『下午FDA借工、加班FDA借工』。"""
+    parts = split_shifts(shift_str)
+    return "、".join(f"{x}{task}" for x in parts) if parts else task
+
+
+def shift_suffix(shift_str):
+    """附在移工名單後面的說明：『（下午、加班）』；整天回傳空字串。"""
+    j = join_shifts(split_shifts(shift_str))
+    return f"（{j}）" if j else ""
+
+
 def get_dispatches_for_todo(todo_id):
     return [d for d in get_dispatches() if d["todo_id"] == todo_id]
 
@@ -583,7 +612,7 @@ def get_dispatches_by_todo():
 
 
 @_write_op
-def add_dispatch(todo_id, start_date, end_date, workers, operator=""):
+def add_dispatch(todo_id, start_date, end_date, workers, operator="", shift=""):
     row = {
         "id": _gen_id("dispatch"),
         "todo_id": todo_id,
@@ -593,6 +622,7 @@ def add_dispatch(todo_id, start_date, end_date, workers, operator=""):
         "created_at": _now_iso(),
         "created_by": operator,
         "updated_by": "",
+        "shift": shift,
     }
     _dispatch_ws().append_row([row[h] for h in DISPATCH_HEADERS])
     get_dispatches.clear()
@@ -600,7 +630,7 @@ def add_dispatch(todo_id, start_date, end_date, workers, operator=""):
 
 
 @_write_op
-def update_dispatch(dispatch_id, start_date, end_date, workers, operator=""):
+def update_dispatch(dispatch_id, start_date, end_date, workers, operator="", shift=None):
     """修改一整筆派工紀錄的日期與移工名單（臨時換人、或調整連續日期的起迄）。"""
     ws = _dispatch_ws()
     idx, row_values = _find_row(ws, DISPATCH_HEADERS, dispatch_id)
@@ -608,13 +638,15 @@ def update_dispatch(dispatch_id, start_date, end_date, workers, operator=""):
         raise ValueError(f"找不到 id={dispatch_id} 的派工紀錄（可能已被其他人刪除）")
     rec = _row_to_dict(DISPATCH_HEADERS, row_values)
     rec.update(start_date=start_date, end_date=end_date, workers=workers, updated_by=operator)
+    if shift is not None:
+        rec["shift"] = shift
     ws.update(values=[[rec[h] for h in DISPATCH_HEADERS]], range_name=f"A{idx}")
     get_dispatches.clear()
     return rec
 
 
 @_write_op
-def replace_dispatch_segment(dispatch_id, seg_start, seg_end, new_workers, operator=""):
+def replace_dispatch_segment(dispatch_id, seg_start, seg_end, new_workers, operator="", new_shift=None):
     """
     把一筆「連續多天」的派工紀錄中的某一段日期換成別的移工，其餘日期維持原本的移工。
     例：10/6～10/10 派 A、B，10/8 那天 B 請假要換成 C → 會自動拆成
@@ -634,27 +666,29 @@ def replace_dispatch_segment(dispatch_id, seg_start, seg_end, new_workers, opera
         raise ValueError("要修改的日期必須落在這筆派工紀錄的日期範圍內")
 
     one_day = timedelta(days=1)
-    parts = []  # (起, 迄, 移工)
+    old_shift = rec.get("shift", "")
+    mid_shift = old_shift if new_shift is None else new_shift
+    parts = []  # (起, 迄, 移工, 時段)
     if a > s:
-        parts.append((s, a - one_day, rec["workers"]))
-    parts.append((a, b, new_workers))
+        parts.append((s, a - one_day, rec["workers"], old_shift))
+    parts.append((a, b, new_workers, mid_shift))
     if b < e:
-        parts.append((b + one_day, e, rec["workers"]))
+        parts.append((b + one_day, e, rec["workers"], old_shift))
 
     # 第一段沿用原本那一列（保留 id 與建立時間），其餘各段新增在表格最後面
     first = parts[0]
     # 沒被改到的段落維持原本的人與派工人；被換人的那一段記錄是誰改的
-    def _by(w):
-        return operator if w != rec["workers"] else rec.get("updated_by", "")
+    def _by(w, sh):
+        return operator if (w != rec["workers"] or sh != old_shift) else rec.get("updated_by", "")
     result = [dict(rec, start_date=first[0].isoformat(), end_date=first[1].isoformat(),
-                   workers=first[2], updated_by=_by(first[2]))]
+                   workers=first[2], shift=first[3], updated_by=_by(first[2], first[3]))]
     data = [{"range": f"A{idx}", "values": [[result[0][h] for h in DISPATCH_HEADERS]]}]
 
     new_rows = []
-    for ps, pe, pw in parts[1:]:
+    for ps, pe, pw, psh in parts[1:]:
         row = {"id": _gen_id("dispatch"), "todo_id": rec["todo_id"], "start_date": ps.isoformat(),
                "end_date": pe.isoformat(), "workers": pw, "created_at": _now_iso(),
-               "created_by": rec.get("created_by", ""), "updated_by": _by(pw)}
+               "created_by": rec.get("created_by", ""), "updated_by": _by(pw, psh), "shift": psh}
         result.append(row)
         new_rows.append([row[h] for h in DISPATCH_HEADERS])
     if new_rows:
@@ -768,11 +802,12 @@ def delete_absence(absence_id):
 
 @_write_op
 def add_dispatches(records, operator=""):
-    """一次新增多筆派工紀錄（複製派工用）。records: [(todo_id, start, end, workers_str), ...]"""
+    """一次新增多筆派工紀錄（複製派工用）。records: [(todo_id, start, end, workers_str[, shift]), ...]"""
     rows = [{
-        "id": _gen_id("dispatch"), "todo_id": tid, "start_date": s_, "end_date": e_,
-        "workers": w, "created_at": _now_iso(), "created_by": operator, "updated_by": "",
-    } for tid, s_, e_, w in records]
+        "id": _gen_id("dispatch"), "todo_id": r[0], "start_date": r[1], "end_date": r[2],
+        "workers": r[3], "created_at": _now_iso(), "created_by": operator, "updated_by": "",
+        "shift": r[4] if len(r) > 4 else "",
+    } for r in records]
     if rows:
         _dispatch_ws().append_rows([[r[h] for h in DISPATCH_HEADERS] for r in rows])
         get_dispatches.clear()
