@@ -752,7 +752,7 @@ def render_copy_dispatch(todos_by_id, all_dispatches):
 
 def render_worker_week_tab():
     st.subheader("📆 移工週表")
-    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有選時段的會標「上午／下午／加班」，有獎勵時數的接在後面，例如「打石獎勵」；🔁 代表同一時段同時做多件）。")
+    st.caption("橫軸是日期、縱軸是移工。空白＝可以派工；🏖️＝休假／回國；其餘是當天被派去的事項（有選時段的會標「上午／下午／加班」，有獎勵時數的接在後面，例如「打石獎勵」）。")
     today = datetime_now_taipei_date()
     start = st.date_input("起始日期（往後顯示 7 天）", value=today, key="week_start")
     days = [start + timedelta(days=i) for i in range(7)]
@@ -793,7 +793,7 @@ def render_worker_week_tab():
             if off:
                 text = "🏖️休" + ("（⚠️已排班：" + "、".join(tasks) + "）" if tasks else "")
             elif tasks or rewards_:
-                text = ("🔁 " if overlap else "") + "、".join(tasks + rewards_)
+                text = "、".join(tasks + rewards_)
             row[f"{d.month}/{d.day}（{wd[d.weekday()]}）"] = text
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
@@ -1138,7 +1138,7 @@ def render_dispatch_tab():
         if hit:
             shared_today[w] = sorted({data_store.shift_task_label(tk, sh) for tk, sh in items})
     if shared_today:
-        st.info("🔁 當天同時支援多個工項的移工：" + "；".join(
+        st.info("當天同時支援多個工項的移工：" + "；".join(
             f"{w}（{'、'.join(ts)}）" for w, ts in sorted(shared_today.items())
         ))
 
@@ -1157,7 +1157,7 @@ def render_dispatch_tab():
                 if rec_shifts and all(data_store.split_shifts(x) for x in rec_shifts):  # 全部都有指定時段才改顯示
                     union = {x for sh in rec_shifts for x in data_store.split_shifts(sh)}
                     title_task = data_store.shift_task_label(t["task"], data_store.join_shifts(union))
-                st.markdown(f"{icon} **{title_task}**{'　🔁 可共用' if data_store.is_shareable(t) else ''}")
+                st.markdown(f"{icon} **{title_task}**{'　（可共用）' if data_store.is_shareable(t) else ''}")
                 st.write(f"工項／類型：{t['work_item']}／{t['type']}　　地點：{t.get('location') or '－'}")
                 if t.get("engineer"):
                     st.write(f"指派人：{t['engineer']}")
