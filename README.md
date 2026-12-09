@@ -1,4 +1,4 @@
-# 營造管理系統（Streamlit + GitHub + LINE 推播版）
+# 代辦事項移工管理系統（Streamlit + GitHub + LINE 推播版）
 
 從原本純前端的 HTML 版本改寫，目標：
 - 用 Streamlit 做網頁介面（代辦事項 / 經驗分享）

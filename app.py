@@ -1,7 +1,7 @@
 """
 app.py
 -------
-營造管理系統 - Streamlit 版本
+代辦事項移工管理系統 - Streamlit 版本
 
 【效能與多人使用的設計重點】
 1. 用「頁面切換」取代 st.tabs：st.tabs 會讓 5 個分頁的程式每次互動都全部執行一遍，
@@ -27,7 +27,7 @@ import urgency
 import themes
 import discord_notify
 
-st.set_page_config(page_title="營造管理系統", page_icon="🏗️", layout="wide")
+st.set_page_config(page_title="代辦事項移工管理系統", page_icon="🏗️", layout="wide")
 
 TZ = ZoneInfo("Asia/Taipei")
 
@@ -1855,8 +1855,8 @@ def main():
         st.session_state["ui_theme"] = themes.DEFAULT_THEME
     _inject_ui_scale(st.session_state["ui_scale"], st.session_state["ui_theme"])
 
-    head_l, head_m, head_r = st.columns([4, 2, 2])
-    head_l.title("🏗️ 營造管理系統")
+    head_l, head_m, head_r = st.columns([5, 2, 2])
+    head_l.title("🏗️ 代辦事項移工管理系統")
     if st.session_state.operator:
         head_m.markdown(f"👤 **{st.session_state.operator}**")
         if head_m.button("切換身分", key="switch_operator"):
