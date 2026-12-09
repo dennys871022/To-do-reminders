@@ -69,10 +69,11 @@ def _notify_failure(msg):
     _discord(f"⚠️ uniwork 工時自動同步失敗：{msg}")
 
 
-def months_to_sync(today):
-    """每個月前 5 天（現場常在月初補上個月底的打卡／加班）要同時抓上個月與當月；其餘只抓當月。"""
+def months_to_sync(today, manual=False):
+    """每個月前 5 天（現場常在月初補上個月底的打卡／加班）要同時抓上個月與當月；其餘只抓當月。
+    網頁上按「立即同步」（manual=True）時，不管幾號都固定連上個月一起抓，方便補修正過的舊資料。"""
     cur = today.strftime("%Y-%m")
-    if today.day <= 5:
+    if today.day <= 5 or manual:
         prev = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
         return [prev, cur]
     return [cur]
@@ -184,7 +185,7 @@ def main(if_needed=False, manual=False):
     ok = True
     results = []
     try:
-        months = months_to_sync(today)
+        months = months_to_sync(today, manual=manual)
         try:
             paths = uniwork_export.run_months(None, months, headed=False)  # 登入一次、依序匯出
         except Exception as e:
