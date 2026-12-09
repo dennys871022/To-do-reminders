@@ -18,9 +18,9 @@ input, textarea, div[data-baseweb="select"] > div { border-radius: 12px !importa
 div[data-testid="stRadio"] label:hover p { color: #E0789A; }
 """
 
-# 進擊的巨人：羊皮紙底、調查兵團披風的墨綠、血紅、牆壁石灰、金色細線（只用配色與質感，不放任何角色或徽章圖）
+# 石牆羊皮紙：羊皮紙底、調查兵團披風的墨綠、血紅、牆壁石灰、金色細線（只用配色與質感，不放任何角色或徽章圖）
 AOT = """
-/* 進擊的巨人：羊皮紙 E7DFCB／墨綠披風 3F5B3D 2C4030／血紅 8B1E1E／牆壁石灰 8E918B／舊金 B28B3C */
+/* 石牆羊皮紙：羊皮紙 E7DFCB／墨綠披風 3F5B3D 2C4030／血紅 8B1E1E／牆壁石灰 8E918B／舊金 B28B3C */
 .stApp { background: #E7DFCB !important; color: #2F2B25 !important; }
 header[data-testid="stHeader"] { background: transparent !important; }
 .stApp::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 7px; z-index: 999999;
@@ -58,8 +58,8 @@ div[data-testid="stRadio"] label:hover p { color: #8B1E1E !important; }
 div[data-testid="stRadio"] label p, .stButton button p { filter: sepia(0.45) saturate(0.7); }
 """
 
-THEMES = {"進擊的巨人": AOT, "寶寶色": BABY}
-DEFAULT_THEME = "進擊的巨人"
+THEMES = {"石牆羊皮紙": AOT, "寶寶色": BABY}
+DEFAULT_THEME = "石牆羊皮紙"
 
 
 def theme_css(name):
