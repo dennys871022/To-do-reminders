@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -79,7 +79,16 @@ def months_to_sync(today, manual=False):
     return [cur]
 
 
-def process_month(month, path, workers):
+def months_in_range(date_from, date_to):
+    """區間（date 物件）涉及的月份清單，例如 11/20～12/05 → ['2026-11', '2026-12']。"""
+    out, d = [], date_from.replace(day=1)
+    while d <= date_to:
+        out.append(d.strftime("%Y-%m"))
+        d = (d + timedelta(days=32)).replace(day=1)
+    return out
+
+
+def process_month(month, path, workers, date_from=None, date_to=None):
     """把已下載的匯出檔寫進試算表。成功回傳 dict，失敗回傳 None。"""
     if not path:
         print(f"{month} 匯出失敗（細節見上方報告）")
@@ -91,6 +100,8 @@ def process_month(month, path, workers):
         _notify_failure(f"{month} 匯出檔格式和預期不同，已停止寫入")
         return None
     records, _preview, problems = work_hours.parse_uniwork_attendance(df, workers, site_ot=dict(uniwork_export.SITE_OT))
+    if date_from and date_to:  # 只處理選定區間內的日子，區間外已存的資料完全不動
+        records = [r for r in records if date_from <= r[0] <= date_to]
     # 網站加班沒讀到的日子（讀取失敗／頁面沒資料）：已有 uniwork 寫入的舊值就保留，
     # 不要用「打卡推算」的值去蓋掉先前依網站算好的正確工時
     ok_days = uniwork_export.SITE_DAYS_OK
@@ -108,7 +119,7 @@ def process_month(month, path, workers):
     if kept:
         print(f"{month}：{kept} 筆網站加班沒讀到，保留原有工時")
     # 以最新匯出檔為準：覆蓋舊值，並移除最新檔案已不存在的舊列
-    n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month)
+    n_new, n_upd, n_del = data_store.replace_uniwork_month(records, month, date_from=date_from, date_to=date_to)
     print(f"{month}：新增 {n_new}、覆蓋 {n_upd}、移除 {n_del} 筆；需留意 {len(problems)} 項（遲到/系統補登等，已照常計算）")
     return {"month": month, "new": n_new, "upd": n_upd, "del": n_del,
             "records": records, "problems": problems}
@@ -159,14 +170,21 @@ def poll():
     if state.get("status") != "pending":
         return 0
     print(f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S} 收到網頁上的立即同步要求（{state.get('requested_by', '')}）")
+    rng = None
     try:
-        return main(manual=True)
+        f_, t_ = date.fromisoformat(state.get("range_from", "")), date.fromisoformat(state.get("range_to", ""))
+        if f_ <= t_:
+            rng = (f_, t_)
+    except ValueError:
+        pass  # 沒選區間（或格式不對）：照原本的整月同步
+    try:
+        return main(manual=True, date_range=rng)
     except Exception as e:  # main 之外的意外：至少把「失敗」寫回去，網頁才不會一直轉圈
         _mark(status="error", message=f"同步失敗（{type(e).__name__}）", finished_at=datetime.now(timezone.utc).isoformat())
         raise
 
 
-def main(if_needed=False, manual=False):
+def main(if_needed=False, manual=False, date_range=None):
     """if_needed=True（登入補跑用）：今天已經同步成功過、或還沒到 09:00（每日排程會處理）就直接略過，
     只有「9 點時電腦沒開、之後才開機登入」這種情況才真的執行。"""
     now = datetime.now(TZ)
@@ -185,9 +203,15 @@ def main(if_needed=False, manual=False):
     ok = True
     results = []
     try:
-        months = months_to_sync(today, manual=manual)
+        if date_range:
+            months = months_in_range(*date_range)
+            iso_from, iso_to = date_range[0].isoformat(), date_range[1].isoformat()
+            print(f"只同步 {iso_from} ～ {iso_to}（月份 {', '.join(months)}）")
+        else:
+            months = months_to_sync(today, manual=manual)
+            iso_from = iso_to = None
         try:
-            paths = uniwork_export.run_months(None, months, headed=False)  # 登入一次、依序匯出
+            paths = uniwork_export.run_months(None, months, headed=False, day_range=date_range)  # 登入一次、依序匯出
         except Exception as e:
             paths = {m: None for m in months}
             print(f"匯出階段發生錯誤：{type(e).__name__}" + ("" if os.environ.get("GITHUB_ACTIONS") else f": {e}"))
@@ -196,7 +220,7 @@ def main(if_needed=False, manual=False):
             _notify_failure("網站加班讀取不到（可能網站改版），這次已沿用原有工時，請檢查")
         for month in months:
             try:
-                res = process_month(month, paths.get(month), workers)
+                res = process_month(month, paths.get(month), workers, iso_from, iso_to)
                 if res:
                     results.append(res)
                 else:
@@ -216,7 +240,8 @@ def main(if_needed=False, manual=False):
         _write_state(today)
         _discord(build_success_message(results, today))
         dates = [d for res in results for (d, *_rest) in res["records"]]
-        _mark(status="ok", message=f"資料更新至 {max(dates) if dates else '（尚無打卡資料）'}", finished_at=finished, last_ok_at=finished)
+        span = f"已同步 {iso_from[5:]}～{iso_to[5:]}，" if date_range else ""
+        _mark(status="ok", message=f"{span}資料更新至 {max(dates) if dates else '（尚無打卡資料）'}", finished_at=finished, last_ok_at=finished)
     else:
         _mark(status="error", message="同步失敗，請看電腦上的 sync_log.txt 或 Discord 通知", finished_at=finished)
     return 0 if ok else 1

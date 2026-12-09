@@ -875,10 +875,11 @@ def upsert_workhours(records, source="import"):
 
 
 @_write_op
-def replace_uniwork_month(records, month, source="uniwork自動"):
+def replace_uniwork_month(records, month, source="uniwork自動", date_from=None, date_to=None):
     """以「最新匯出檔」為準同步某個月：先覆蓋／新增 records，
     再把這個月內「先前由 uniwork 寫入、但最新檔案已不存在」的列刪掉
     （例如現場事後把某天改成排休、或更正了打卡）。手動匯入／手動輸入的列不會被刪。
+    date_from／date_to（ISO 日期）有給時，只處理這段區間：區間外的舊列一律不動。
     回傳 (新增, 覆蓋, 刪除) 筆數。"""
     n_new, n_upd = upsert_workhours(records, source=source)
     keep = {(str(r[0]), str(r[1])) for r in records}
@@ -886,7 +887,8 @@ def replace_uniwork_month(records, month, source="uniwork自動"):
     values = ws.get_all_values()
     stale = [i for i, row in enumerate(values[1:], start=2)
              if len(row) >= 4 and str(row[0]).startswith(month)
-             and str(row[3]).startswith("uniwork") and (str(row[0]), str(row[1])) not in keep]
+             and str(row[3]).startswith("uniwork") and (str(row[0]), str(row[1])) not in keep
+             and (not date_from or str(row[0]) >= date_from) and (not date_to or str(row[0]) <= date_to)]
     for i in sorted(stale, reverse=True):
         ws.delete_rows(i)
     if stale:
@@ -1059,12 +1061,14 @@ def sync_is_busy(state):
     return False
 
 
-def request_sync(operator=""):
-    """網頁上按「立即同步」：留下一筆要求，由公司電腦執行。回傳 (成功與否, 說明)。"""
+def request_sync(operator="", date_from="", date_to=""):
+    """網頁上按「立即同步」：留下一筆要求，由公司電腦執行。回傳 (成功與否, 說明)。
+    date_from／date_to（ISO 日期）有給就只同步這段區間；沒給就維持原本（當月＋上個月）。"""
     state = get_sync_state()
     if sync_is_busy(state):
         return False, "已經有一筆同步在等待或進行中，請稍候。"
-    set_sync_state(status="pending", requested_at=_now_iso(), requested_by=operator, message="")
+    set_sync_state(status="pending", requested_at=_now_iso(), requested_by=operator, message="",
+                   range_from=date_from or "", range_to=date_to or "")
     return True, "已送出同步要求，公司電腦會在 1～2 分鐘內開始。"
 
 

@@ -234,12 +234,15 @@ def parse_status_rows(row_texts):
     return out
 
 
-def _read_overtime_days(page, month, report):
+def _read_overtime_days(page, month, report, day_range=None):
     """唯讀：逐日用網址（?e=日期）切到員工狀態頁，讀每個人當天網站顯示的「+nH」。
     只有 GET 與讀文字，不點任何按鈕。昨天以前的日子才讀（今天還沒下班）。"""
     y, mo = int(month[:4]), int(month[5:7])
     d = date(y, mo, 1)
     last = min((date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)), date.today() - timedelta(days=1))
+    if day_range:  # 只讀指定區間內的日子（網頁上選了日期區間時）
+        d = max(d, day_range[0])
+        last = min(last, day_range[1])
     n_days = n_fail = 0
     while d <= last:
         try:
@@ -259,7 +262,7 @@ def _read_overtime_days(page, month, report):
     report.append(f"{month} 網站加班：讀了 {n_days} 天、失敗 {n_fail} 天")
 
 
-def run_months(login_url, months, headed, read_overtime=True):
+def run_months(login_url, months, headed, read_overtime=True, day_range=None):
     """登入一次，依序匯出多個月份。回傳 {月份: 檔案路徑 或 None}。
     read_overtime=True 時另外唯讀抓網站顯示的加班時數放進 SITE_OT。"""
     SITE_OT.clear()
@@ -288,7 +291,7 @@ def run_months(login_url, months, headed, read_overtime=True):
             if read_overtime:
                 for m in months:
                     try:
-                        _read_overtime_days(page, m, report)
+                        _read_overtime_days(page, m, report, day_range)
                     except Exception as e:
                         report.append(f"讀取加班失敗（{m}）：{type(e).__name__}")
         except Exception as e:

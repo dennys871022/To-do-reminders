@@ -1517,11 +1517,20 @@ def _sync_panel_body():
         st.session_state["sync_waiting"] = False
         data_store.clear_all_caches()
         st.rerun()
+    yday = datetime_now_taipei_date() - timedelta(days=1)
+    rng = st.date_input("同步日期區間（只抓這段，比較快）", value=(yday - timedelta(days=6), yday),
+                        max_value=yday, key="sync_range", disabled=busy)
+    rng_ok = isinstance(rng, (tuple, list)) and len(rng) == 2 and rng[0] <= rng[1]
+    too_long = rng_ok and (rng[1] - rng[0]).days > 62
+    if not rng_ok:
+        st.caption("請在日曆上選好「開始日」與「結束日」兩個日期。")
+    elif too_long:
+        st.caption("區間最長 62 天，請縮短一點。")
     c1, c2 = st.columns([2, 5])
-    if c1.button("🔄 立即同步打卡工時", disabled=busy, key="sync_now_btn", width="stretch"):
-        ok_, msg_ = data_store.request_sync(st.session_state.get("operator", ""))
+    if c1.button("🔄 立即同步打卡工時", disabled=busy or not rng_ok or too_long, key="sync_now_btn", width="stretch"):
+        ok_, msg_ = data_store.request_sync(st.session_state.get("operator", ""), rng[0].isoformat(), rng[1].isoformat())
         if ok_:
-            _audit("立即同步工時", "打卡系統", "")
+            _audit("立即同步工時", "打卡系統", f"{rng[0]}～{rng[1]}")
             st.session_state["sync_waiting"] = True
         _flash(("✅ " if ok_ else "⚠️ ") + msg_)
         st.rerun()
