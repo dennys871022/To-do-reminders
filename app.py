@@ -767,12 +767,12 @@ def render_worker_week_tab():
     cell = {w: {d: [] for d in day_s} for w in workers}
     for d in dispatches:
         t = todos_by_id.get(d["todo_id"])
-        if t is None or _is_done(t):
+        if t is None:  # 已完成的事項照常顯示（不加任何標記），只有被刪除的孤兒派工紀錄才略過
             continue
         for ds_ in day_s:
             if d["start_date"] <= ds_ <= d["end_date"]:
                 for w in data_store.split_workers(d.get("workers", "")):
-                    cell.setdefault(w, {x: [] for x in day_s})[ds_].append((t["task"], d.get("shift", "")))
+                    cell.setdefault(w, {x: [] for x in day_s})[ds_].append((t["task"], d.get("shift", ""), _is_done(t)))
 
     wd = data_store.WEEKDAY_NAMES
     rows = []
@@ -782,11 +782,12 @@ def render_worker_week_tab():
             # 整天的排前面，其次依 上午→下午→加班
             entries_ = sorted(per_day[ds_], key=lambda e_: (data_store.SHIFT_OPTIONS.index(data_store.split_shifts(e_[1])[0])
                                                           if data_store.split_shifts(e_[1]) else -1))
-            tasks = [data_store.shift_task_label(tk, sh) for tk, sh in entries_]
+            tasks = [data_store.shift_task_label(tk, sh) for tk, sh, _dn in entries_]
             rewards_ = reward_txt.get((ds_, data_store.worker_id_of(w)), [])
             # 🔁＝同一時段同時做多件（上午做 A、下午做 B 不算同時）
+            live_ = [e_ for e_ in entries_ if not e_[2]]  # 已完成的不算「同時做多件」
             overlap = any(data_store.shift_set(a_[1]) & data_store.shift_set(b_[1])
-                          for i_, a_ in enumerate(entries_) for b_ in entries_[i_ + 1:])
+                          for i_, a_ in enumerate(live_) for b_ in live_[i_ + 1:])
             off = bool(data_store.absent_workers_on([a for a in absences if a["worker"] == w], ds_, ds_))
             text = ""
             if off:
@@ -1125,6 +1126,8 @@ def render_dispatch_tab():
     # 同一位移工當天同時出現在不只一個工項（共用），特別標出來方便一眼看到
     worker_tasks = {}
     for entry in merged_entries:
+        if _is_done(entry["todo"]):  # 已完成的事項不算「同時支援多個工項」
+            continue
         for rec_ in entry["recs"]:
             for w in data_store.split_workers(rec_.get("workers", "")):
                 worker_tasks.setdefault(w, []).append((entry["todo"]["task"], rec_.get("shift", "")))
@@ -1144,7 +1147,6 @@ def render_dispatch_tab():
     else:
         for entry in merged_entries:
             t = entry["todo"]
-            completed = str(t.get("completed", "")).strip().upper() == "TRUE"
             tier = urgency.classify_tier(t["end_date"], today)
             icon = urgency.TIER_ICONS.get(tier, "⚪") if tier else "⚪"
             workers_text = "、".join(_wr(w) for w in sorted(entry["workers"])) if entry["workers"] else "－"
@@ -1155,7 +1157,7 @@ def render_dispatch_tab():
                 if rec_shifts and all(data_store.split_shifts(x) for x in rec_shifts):  # 全部都有指定時段才改顯示
                     union = {x for sh in rec_shifts for x in data_store.split_shifts(sh)}
                     title_task = data_store.shift_task_label(t["task"], data_store.join_shifts(union))
-                st.markdown(f"{icon} **{title_task}**{'　🔁 可共用' if data_store.is_shareable(t) else ''}{'　（已完成）' if completed else ''}")
+                st.markdown(f"{icon} **{title_task}**{'　🔁 可共用' if data_store.is_shareable(t) else ''}")
                 st.write(f"工項／類型：{t['work_item']}／{t['type']}　　地點：{t.get('location') or '－'}")
                 if t.get("engineer"):
                     st.write(f"指派人：{t['engineer']}")
