@@ -1499,8 +1499,55 @@ def _month_notes(year, month, workers):
     return notes
 
 
+def _fmt_sync_time(iso_s):
+    d_ = data_store._parse_iso(iso_s)
+    return d_.astimezone(TZ).strftime("%m/%d %H:%M") if d_ else ""
+
+
+def _sync_panel_body():
+    """「立即同步打卡工時」按鈕＋目前狀態。等待期間每 5 秒自動更新一次狀態。"""
+    try:
+        state = data_store.get_sync_state()
+    except Exception:
+        st.caption("（暫時讀不到同步狀態）")
+        return
+    busy = data_store.sync_is_busy(state)
+    status = state.get("status", "")
+    if st.session_state.get("sync_waiting") and not busy:  # 剛才等的同步結束了：重新讀資料，把結果顯示出來
+        st.session_state["sync_waiting"] = False
+        data_store.clear_all_caches()
+        st.rerun()
+    c1, c2 = st.columns([2, 5])
+    if c1.button("🔄 立即同步打卡工時", disabled=busy, key="sync_now_btn", width="stretch"):
+        ok_, msg_ = data_store.request_sync(st.session_state.get("operator", ""))
+        if ok_:
+            _audit("立即同步工時", "打卡系統", "")
+            st.session_state["sync_waiting"] = True
+        _flash(("✅ " if ok_ else "⚠️ ") + msg_)
+        st.rerun()
+    if status == "pending" and busy:
+        c2.info("⏳ 已送出，等公司電腦開始執行…（通常 1～2 分鐘；電腦沒開機或沒登入的話要等它開機）")
+    elif status == "running" and busy:
+        c2.info("⏳ 同步進行中…（登入、下載、讀取加班，約需 1～3 分鐘）")
+    elif status == "ok":
+        c2.caption(f"✅ 上次同步：{_fmt_sync_time(state.get('finished_at'))}　{state.get('message', '')}")
+    elif status == "error":
+        c2.warning(f"⚠️ 上次同步失敗（{_fmt_sync_time(state.get('finished_at'))}）：{state.get('message', '')}")
+    else:
+        c2.caption("尚無同步紀錄。每天早上 9:00 會自動同步，也可以按左邊的按鈕立刻抓一次。")
+
+
+def render_sync_panel():
+    try:
+        busy_now = data_store.sync_is_busy(data_store.get_sync_state())
+    except Exception:
+        busy_now = False
+    st.fragment(_sync_panel_body, run_every=5 if busy_now else None)()
+
+
 def render_hours_tab():
     st.subheader("⏱️ 移工工時與獎勵時數")
+    render_sync_panel()
     workers = _worker_table()
     ids = {wid for wid, _n, _w in workers}
     name_of = {wid: n for wid, n, _w in workers}

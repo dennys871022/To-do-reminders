@@ -52,6 +52,8 @@ EXP_HEADERS = ["id", "work_item", "source", "details", "mistakes", "created_at"]
 OPTION_HEADERS = ["category", "value"]
 DISPATCH_HEADERS = ["id", "todo_id", "start_date", "end_date", "workers", "created_at",
                     "created_by", "updated_by", "shift"]
+# 同步狀態（網頁按「立即同步」→ 這裡留一個要求 → 公司電腦每分鐘看一次，有要求就去抓工時並把結果寫回來）
+SYNC_HEADERS = ["key", "value", "updated_at"]
 # 派工時段：shift 空白＝整天；否則是 SHIFT_OPTIONS 的複選，用「、」連接（例如「下午、加班」）
 SHIFT_OPTIONS = ["上午", "下午", "加班"]
 # 移工休假／回國：一筆紀錄＝一位移工在某段日期（含頭尾）不能派工
@@ -313,6 +315,12 @@ def _workhour_ws():
 @_read_op
 def _reward_ws():
     return _get_or_create_worksheet(_open_spreadsheet(), "Rewards", REWARD_HEADERS)
+
+
+@_cache_resource(ttl=300)
+@_read_op
+def _sync_ws():
+    return _get_or_create_worksheet(_open_spreadsheet(), "SyncState", SYNC_HEADERS)
 
 
 @_cache_resource(ttl=300)
@@ -1007,6 +1015,58 @@ def archive_completed_before(cutoff_date_iso):
 # ====================================================================
 # 一鍵清除所有快取（App 上的「重新整理」按鈕用）
 # ====================================================================
+
+def _parse_iso(s_):
+    try:
+        d_ = datetime.fromisoformat(str(s_))
+        return d_ if d_.tzinfo else d_.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+@_read_op
+def get_sync_state():
+    """目前的同步狀態（不快取，每次讀最新）：{key: value}。"""
+    return {str(r["key"]): str(r["value"]) for r in _sync_ws().get_all_records(expected_headers=SYNC_HEADERS)}
+
+
+@_write_op
+def set_sync_state(**kv):
+    """寫入／更新同步狀態的幾個欄位（沒有就新增一列）。"""
+    ws = _sync_ws()
+    rows = ws.get_all_values()
+    index = {str(r[0]): i + 1 for i, r in enumerate(rows) if r}
+    now = _now_iso()
+    for k, v in kv.items():
+        if k in index:
+            ws.update(values=[[k, str(v), now]], range_name=f"A{index[k]}")
+        else:
+            ws.append_row([k, str(v), now])
+            index[k] = len(rows) + 1
+            rows.append([k])
+
+
+def sync_is_busy(state):
+    """已經有同步在等待（10 分鐘內送出）或進行中（20 分鐘內開始）就算忙碌；超過時間視為卡住，可以重新要求。"""
+    now = datetime.now(timezone.utc)
+    st_ = state.get("status", "")
+    if st_ == "pending":
+        t0 = _parse_iso(state.get("requested_at"))
+        return bool(t0 and now - t0 < timedelta(minutes=10))
+    if st_ == "running":
+        t0 = _parse_iso(state.get("started_at"))
+        return bool(t0 and now - t0 < timedelta(minutes=20))
+    return False
+
+
+def request_sync(operator=""):
+    """網頁上按「立即同步」：留下一筆要求，由公司電腦執行。回傳 (成功與否, 說明)。"""
+    state = get_sync_state()
+    if sync_is_busy(state):
+        return False, "已經有一筆同步在等待或進行中，請稍候。"
+    set_sync_state(status="pending", requested_at=_now_iso(), requested_by=operator, message="")
+    return True, "已送出同步要求，公司電腦會在 1～2 分鐘內開始。"
+
 
 def clear_all_caches():
     for fn in (get_todos, get_dispatches, get_experiences, get_all_options, get_absences,

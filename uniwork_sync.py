@@ -139,7 +139,33 @@ def _write_state(day):
         pass
 
 
-def main(if_needed=False):
+def _mark(**kv):
+    """把同步狀態寫回試算表，讓網頁看得到「進行中／成功／失敗」。寫失敗不影響同步本身。"""
+    try:
+        data_store.set_sync_state(**kv)
+    except Exception as e:
+        print(f"（同步狀態寫回失敗：{type(e).__name__}）")
+
+
+def poll():
+    """每分鐘由 Windows 排程呼叫一次：只讀一格狀態，網頁上有人按「立即同步」才真的去抓。沒事時什麼都不印。"""
+    _load_local_settings()
+    try:
+        state = data_store.get_sync_state()
+    except Exception as e:
+        print(f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S} 讀取同步要求失敗：{type(e).__name__}")
+        return 1
+    if state.get("status") != "pending":
+        return 0
+    print(f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S} 收到網頁上的立即同步要求（{state.get('requested_by', '')}）")
+    try:
+        return main(manual=True)
+    except Exception as e:  # main 之外的意外：至少把「失敗」寫回去，網頁才不會一直轉圈
+        _mark(status="error", message=f"同步失敗（{type(e).__name__}）", finished_at=datetime.now(timezone.utc).isoformat())
+        raise
+
+
+def main(if_needed=False, manual=False):
     """if_needed=True（登入補跑用）：今天已經同步成功過、或還沒到 09:00（每日排程會處理）就直接略過，
     只有「9 點時電腦沒開、之後才開機登入」這種情況才真的執行。"""
     now = datetime.now(TZ)
@@ -152,6 +178,7 @@ def main(if_needed=False):
             print("還沒到 09:00，等每日排程執行，略過")
             return 0
     _load_local_settings()
+    _mark(status="running", started_at=datetime.now(timezone.utc).isoformat())
     uniwork_export.OUT_DIR = SYNC_TMP_DIR
     workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
     ok = True
@@ -183,11 +210,18 @@ def main(if_needed=False):
                 ok = False
     finally:
         shutil.rmtree(SYNC_TMP_DIR, ignore_errors=True)  # 刪除下載檔與失敗截圖
+    finished = datetime.now(timezone.utc).isoformat()
     if ok and results:
         _write_state(today)
         _discord(build_success_message(results, today))
+        dates = [d for res in results for (d, *_rest) in res["records"]]
+        _mark(status="ok", message=f"資料更新至 {max(dates) if dates else '（尚無打卡資料）'}", finished_at=finished, last_ok_at=finished)
+    else:
+        _mark(status="error", message="同步失敗，請看電腦上的 sync_log.txt 或 Discord 通知", finished_at=finished)
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
+    if "--poll" in sys.argv:
+        sys.exit(poll())
     sys.exit(main(if_needed="--if-needed" in sys.argv))
