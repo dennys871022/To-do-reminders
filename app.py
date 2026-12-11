@@ -1554,9 +1554,71 @@ def render_sync_panel():
     st.fragment(_sync_panel_body, run_every=5 if busy_now else None)()
 
 
+def _mwms_panel_body():
+    """「檢查／寫入公司系統(mwms)」：按鈕只留下要求，實際由公司電腦的工時小幫手執行。"""
+    try:
+        state = data_store.get_sync_state()
+    except Exception:
+        st.caption("（暫時讀不到狀態）")
+        return
+    busy = data_store.mwms_is_busy(state)
+    status = state.get("mwms_status", "")
+    if st.session_state.get("mwms_waiting") and not busy:
+        st.session_state["mwms_waiting"] = False
+        st.rerun()
+    yday = datetime_now_taipei_date() - timedelta(days=1)
+    rng = st.date_input("要處理的日期區間", value=(yday - timedelta(days=1), yday),
+                        max_value=yday, key="mwms_range", disabled=busy)
+    rng_ok = isinstance(rng, (tuple, list)) and len(rng) == 2 and rng[0] <= rng[1]
+    too_long = rng_ok and (rng[1] - rng[0]).days > 31
+    if not rng_ok:
+        st.caption("請在日曆上選好「開始日」與「結束日」兩個日期。")
+    elif too_long:
+        st.caption("區間最長 31 天，請縮短一點。")
+    ok_range = rng_ok and not too_long
+    c1, c2 = st.columns([2, 5])
+    if c1.button("① 檢查（不寫入）", disabled=busy or not ok_range, key="mwms_check_btn", width="stretch"):
+        ok_, msg_ = data_store.request_mwms("check", rng[0].isoformat(), rng[1].isoformat(), st.session_state.get("operator", ""))
+        if ok_:
+            _audit("檢查公司系統工時", "mwms", f"{rng[0]}～{rng[1]}")
+            st.session_state["mwms_waiting"] = True
+        _flash(("✅ " if ok_ else "⚠️ ") + msg_)
+        st.rerun()
+    sure = c1.checkbox("我確認要寫入", key="mwms_sure", disabled=busy)
+    if c1.button("② 確認寫入", disabled=busy or not ok_range or not sure, key="mwms_write_btn", width="stretch"):
+        ok_, msg_ = data_store.request_mwms("write", rng[0].isoformat(), rng[1].isoformat(), st.session_state.get("operator", ""))
+        if ok_:
+            _audit("寫入公司系統工時", "mwms", f"{rng[0]}～{rng[1]}")
+            st.session_state["mwms_waiting"] = True
+            st.session_state["mwms_sure"] = False
+        _flash(("✅ " if ok_ else "⚠️ ") + msg_)
+        st.rerun()
+    mode_txt = "檢查" if state.get("mwms_mode") == "check" else "寫入"
+    if status == "pending" and busy:
+        c2.info("⏳ 已送出，等公司電腦開始執行…（通常 1～2 分鐘；電腦沒開機的話要等它開機）")
+    elif status == "running" and busy:
+        c2.info(f"⏳ {mode_txt}進行中…（登入公司系統逐天比對，約需數分鐘）")
+    elif status == "ok":
+        c2.success(f"✅ 上次{mode_txt}：{_fmt_sync_time(state.get('mwms_finished_at'))}\n\n{state.get('mwms_message', '')}")
+    elif status == "error":
+        c2.warning(f"⚠️ 上次{mode_txt}有問題（{_fmt_sync_time(state.get('mwms_finished_at'))}）\n\n{state.get('mwms_message', '')}")
+    else:
+        c2.caption("尚無紀錄。每天早上 10:00 公司電腦會自動處理前幾天；也可以在這裡手動檢查、寫入。")
+
+
+def render_mwms_panel():
+    try:
+        busy_now = data_store.mwms_is_busy(data_store.get_sync_state())
+    except Exception:
+        busy_now = False
+    with st.expander("📝 檢查／寫入公司系統(mwms)", expanded=busy_now):
+        st.fragment(_mwms_panel_body, run_every=5 if busy_now else None)()
+
+
 def render_hours_tab():
     st.subheader("⏱️ 移工工時與獎勵時數")
     render_sync_panel()
+    render_mwms_panel()
     workers = _worker_table()
     ids = {wid for wid, _n, _w in workers}
     name_of = {wid: n for wid, n, _w in workers}

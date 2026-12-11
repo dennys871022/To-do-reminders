@@ -1072,6 +1072,32 @@ def request_sync(operator="", date_from="", date_to=""):
     return True, "已送出同步要求，公司電腦會在 1～2 分鐘內開始。"
 
 
+def mwms_is_busy(state):
+    """「寫入公司系統(mwms)」已經有要求在等待(10 分鐘內)或進行中(60 分鐘內開始)就算忙碌。"""
+    now = datetime.now(timezone.utc)
+    st_ = state.get("mwms_status", "")
+    if st_ == "pending":
+        t0 = _parse_iso(state.get("mwms_requested_at"))
+        return bool(t0 and now - t0 < timedelta(minutes=10))
+    if st_ == "running":
+        t0 = _parse_iso(state.get("mwms_started_at"))
+        return bool(t0 and now - t0 < timedelta(minutes=60))
+    return False
+
+
+def request_mwms(mode, date_from, date_to, operator=""):
+    """網頁上按「檢查」或「確認寫入」：留下一筆要求，由公司電腦的工時小幫手執行。
+    mode: "check"(只比對、不寫入) 或 "write"(依週表寫入公司系統)。回傳 (成功與否, 說明)。"""
+    if mode not in ("check", "write"):
+        return False, "模式不正確。"
+    state = get_sync_state()
+    if mwms_is_busy(state):
+        return False, "已經有一筆要求在等待或進行中，請稍候。"
+    set_sync_state(mwms_status="pending", mwms_mode=mode, mwms_from=date_from, mwms_to=date_to,
+                   mwms_requested_at=_now_iso(), mwms_by=operator, mwms_message="")
+    return True, "已送出要求，公司電腦會在 1～2 分鐘內開始。"
+
+
 def clear_all_caches():
     for fn in (get_todos, get_dispatches, get_experiences, get_all_options, get_absences,
                get_audit_log, get_archived_todos, get_archived_dispatches, get_workhours, get_rewards):
