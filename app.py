@@ -19,6 +19,7 @@ import traceback
 import streamlit as st
 import pandas as pd
 from datetime import date, timedelta
+from datetime import time as _dtime
 from zoneinfo import ZoneInfo
 
 import data_store
@@ -1604,6 +1605,41 @@ def _mwms_panel_body():
         c2.warning(f"⚠️ 上次{mode_txt}有問題（{_fmt_sync_time(state.get('mwms_finished_at'))}）\n\n{state.get('mwms_message', '')}")
     else:
         c2.caption("尚無紀錄。每天早上 10:00 公司電腦會自動處理前幾天；也可以在這裡手動檢查、寫入。")
+    try:
+        st.divider()
+        _mwms_auto_settings(state)
+    except Exception:
+        st.caption("（自動執行設定暫時無法顯示）")
+
+
+def _mwms_auto_settings(state):
+    """每日自動執行的設定(存在試算表 SyncState)：公司電腦的接收程式每分鐘會看這些設定，時間到就自動處理前 N 天。"""
+    on = state.get("auto_enabled", "0") == "1"
+    try:
+        h_, m_ = (state.get("auto_time", "10:00") or "10:00").split(":")[:2]
+        t_default = _dtime(int(h_), int(m_))
+    except Exception:
+        t_default = _dtime(10, 0)
+    try:
+        n_default = max(1, min(14, int(state.get("auto_days", "2") or 2)))
+    except ValueError:
+        n_default = 2
+    st.markdown("**⏰ 每日自動執行**（時間到會自動檢查並寫入前幾天，完成後推播 Discord）")
+    with st.form("mwms_auto_form"):
+        c1, c2, c3 = st.columns(3)
+        en = c1.toggle("開啟自動執行", value=on)
+        tm = c2.time_input("每天幾點", value=t_default, step=300)
+        nd = c3.number_input("處理前幾天（到昨天）", min_value=1, max_value=14, value=n_default, step=1)
+        if st.form_submit_button("儲存設定"):
+            data_store.set_sync_state(auto_enabled="1" if en else "0", auto_time=tm.strftime("%H:%M"), auto_days=str(int(nd)))
+            _audit("設定自動寫入公司系統", "mwms", f"{'開' if en else '關'} {tm:%H:%M} 前{int(nd)}天")
+            _flash("✅ 已儲存設定")
+            st.rerun()
+    last = state.get("auto_last_date", "")
+    if on:
+        st.caption(f"目前：每天 {t_default:%H:%M} 自動處理前 {n_default} 天。上次自動執行日期：{last or '尚未執行'}。公司電腦要開機、登入才會執行；錯過時間會在開機後補跑。")
+    else:
+        st.caption("目前：自動執行已關閉。")
 
 
 def render_mwms_panel():
