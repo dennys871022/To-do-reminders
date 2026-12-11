@@ -1642,14 +1642,50 @@ def _mwms_auto_settings(state):
         st.caption("目前：自動執行已關閉。")
 
 
+def _mwms_unlocked():
+    """密碼放在 Streamlit 的 Secrets（MWMS_PANEL_PASSWORD）。沒設定密碼時一律鎖住，避免誤開放。回傳 True=已解鎖。"""
+    import hmac
+    try:
+        pw = str(st.secrets.get("MWMS_PANEL_PASSWORD", "") or "")
+    except Exception:
+        pw = ""
+    if not pw:
+        st.warning("這個功能尚未設定密碼，所以先鎖住。請管理者到 Streamlit 後台 Settings → Secrets 加上一行："
+                   "MWMS_PANEL_PASSWORD = \"你的密碼\"，存檔後重新整理。")
+        return False
+    if st.session_state.get("mwms_ok"):
+        c1, _c2 = st.columns([1, 5])
+        if c1.button("🔒 鎖上", key="mwms_lock_btn"):
+            st.session_state["mwms_ok"] = False
+            st.rerun()
+        return True
+    tries = st.session_state.get("mwms_tries", 0)
+    if tries >= 5:
+        st.error("輸入錯誤太多次，請重新整理頁面後再試。")
+        return False
+    with st.form("mwms_pw_form"):
+        typed = st.text_input("請輸入密碼", type="password")
+        if st.form_submit_button("解鎖"):
+            if hmac.compare_digest(typed.encode("utf-8"), pw.encode("utf-8")):
+                st.session_state["mwms_ok"] = True
+                st.session_state["mwms_tries"] = 0
+                st.rerun()
+            else:
+                st.session_state["mwms_tries"] = tries + 1
+                st.error("密碼不正確。")
+    return False
+
+
 def render_mwms_panel():
     """這個區塊無論發生什麼事都不能影響下面的工時表：整段包 try，出錯只顯示一行小字。"""
     try:
         if not hasattr(data_store, "mwms_is_busy"):
             st.caption("（檢查／寫入功能需要重新啟動網站才會生效：右下角 Manage app → Reboot app）")
             return
-        busy_now = data_store.mwms_is_busy(data_store.get_sync_state())
-        with st.expander("📝 檢查／寫入公司系統(mwms)", expanded=busy_now):
+        with st.expander("🔐 檢查／寫入公司系統(mwms)", expanded=bool(st.session_state.get("mwms_ok"))):
+            if not _mwms_unlocked():
+                return
+            busy_now = data_store.mwms_is_busy(data_store.get_sync_state())
             st.fragment(_mwms_panel_body, run_every=5 if busy_now else None)()
     except Exception:
         st.caption("（檢查／寫入區塊暫時無法顯示，不影響下面的工時表）")
