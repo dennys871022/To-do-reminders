@@ -1607,12 +1607,16 @@ def _mwms_panel_body():
 
 
 def render_mwms_panel():
+    """這個區塊無論發生什麼事都不能影響下面的工時表：整段包 try，出錯只顯示一行小字。"""
     try:
+        if not hasattr(data_store, "mwms_is_busy"):
+            st.caption("（檢查／寫入功能需要重新啟動網站才會生效：右下角 Manage app → Reboot app）")
+            return
         busy_now = data_store.mwms_is_busy(data_store.get_sync_state())
+        with st.expander("📝 檢查／寫入公司系統(mwms)", expanded=busy_now):
+            st.fragment(_mwms_panel_body, run_every=5 if busy_now else None)()
     except Exception:
-        busy_now = False
-    with st.expander("📝 檢查／寫入公司系統(mwms)", expanded=busy_now):
-        st.fragment(_mwms_panel_body, run_every=5 if busy_now else None)()
+        st.caption("（檢查／寫入區塊暫時無法顯示，不影響下面的工時表）")
 
 
 def render_hours_tab():
