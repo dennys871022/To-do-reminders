@@ -1518,9 +1518,9 @@ def _sync_panel_body():
         st.session_state["sync_waiting"] = False
         data_store.clear_all_caches()
         st.rerun()
-    yday = datetime_now_taipei_date() - timedelta(days=1)
-    rng = st.date_input("同步日期區間（只抓這段，比較快）", value=(yday - timedelta(days=6), yday),
-                        max_value=yday, key="sync_range", disabled=busy)
+    today_d = datetime_now_taipei_date()
+    rng = st.date_input("同步日期區間（只抓這段，比較快；選到今天會一併抓今天的休假）", value=(today_d - timedelta(days=6), today_d),
+                        max_value=today_d, key="sync_range", disabled=busy)
     rng_ok = isinstance(rng, (tuple, list)) and len(rng) == 2 and rng[0] <= rng[1]
     too_long = rng_ok and (rng[1] - rng[0]).days > 62
     if not rng_ok:
