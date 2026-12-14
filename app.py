@@ -1555,6 +1555,11 @@ def render_sync_panel():
     st.fragment(_sync_panel_body, run_every=5 if busy_now else None)()
 
 
+def _mwms_reset_sure():
+    """按下「確認寫入」後立刻把勾選取消(用 callback，才不會動到已畫出的元件)，避免重複寫入。"""
+    st.session_state["mwms_sure"] = False
+
+
 def _mwms_panel_body():
     """「檢查／寫入公司系統(mwms)」：按鈕只留下要求，實際由公司電腦的工時小幫手執行。"""
     try:
@@ -1586,12 +1591,12 @@ def _mwms_panel_body():
         _flash(("✅ " if ok_ else "⚠️ ") + msg_)
         st.rerun()
     sure = c1.checkbox("我確認要寫入", key="mwms_sure", disabled=busy)
-    if c1.button("② 確認寫入", disabled=busy or not ok_range or not sure, key="mwms_write_btn", width="stretch"):
+    if c1.button("② 確認寫入", disabled=busy or not ok_range or not sure, key="mwms_write_btn", width="stretch",
+                 on_click=_mwms_reset_sure):
         ok_, msg_ = data_store.request_mwms("write", rng[0].isoformat(), rng[1].isoformat(), st.session_state.get("operator", ""))
         if ok_:
             _audit("寫入公司系統工時", "mwms", f"{rng[0]}～{rng[1]}")
             st.session_state["mwms_waiting"] = True
-            st.session_state["mwms_sure"] = False
         _flash(("✅ " if ok_ else "⚠️ ") + msg_)
         st.rerun()
     mode_txt = "檢查" if state.get("mwms_mode") == "check" else "寫入"
