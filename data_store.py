@@ -770,6 +770,72 @@ def absent_workers_on(absences, start_date, end_date):
     return result
 
 
+AUTO_ABSENCE_REASON = "打卡系統休假"  # 由 uniwork 同步自動登記的休假，原因欄固定這個字串（用來辨識、可自動更新）
+
+
+def _runs(days):
+    """日期集合 → [(開始, 結束)]，連續的日子合併成一段（ISO 字串）。"""
+    out = []
+    for d in sorted(days):
+        dd = date.fromisoformat(d)
+        if out and date.fromisoformat(out[-1][1]) + timedelta(days=1) == dd:
+            out[-1][1] = d
+        else:
+            out.append([d, d])
+    return [tuple(x) for x in out]
+
+
+@_write_op
+def sync_site_leaves(leaves, read_days):
+    """把移工打卡系統上的「休假」同步成代辦系統的休假紀錄（原因＝AUTO_ABSENCE_REASON）。
+    leaves: {移工(選項字串): {休假日 ISO}}；read_days: 這次網站名單確實讀到的日期集合。
+    只動 read_days 內的日子：網站上有休假就補上、已取消就移除；沒讀到的日子與手動登記的休假完全不動。
+    手動登記已涵蓋的日子不重複新增。回傳 (新增天數, 移除天數)。"""
+    ws = _absence_ws()
+    values = ws.get_all_values()
+    auto, manual = {}, {}
+    for i, row in enumerate(values[1:], start=2):
+        rec = _row_to_dict(ABSENCE_HEADERS, row)
+        if not rec["worker"]:
+            continue
+        if rec["reason"] == AUTO_ABSENCE_REASON and not str(rec.get("weekdays", "")).strip():
+            auto.setdefault(rec["worker"], []).append((i, rec))
+        else:
+            manual.setdefault(rec["worker"], []).append(rec)
+    to_delete, to_add, n_add, n_del = [], [], 0, 0
+    for w, site_days in leaves.items():
+        old_days = set()
+        for _i, rec in auto.get(w, []):
+            try:
+                d, last = date.fromisoformat(rec["start_date"]), date.fromisoformat(rec["end_date"])
+            except ValueError:
+                continue
+            for _ in range(400):
+                if d > last:
+                    break
+                old_days.add(d.isoformat())
+                d += timedelta(days=1)
+        desired = set()
+        for d in site_days:
+            if d in read_days and not any(absence_hits(m, d, d) for m in manual.get(w, []) if m["start_date"] and m["end_date"]):
+                desired.add(d)
+        new_days = {d for d in old_days if d not in read_days} | desired
+        if new_days == old_days:
+            continue
+        n_add += len(new_days - old_days)
+        n_del += len(old_days - new_days)
+        to_delete += [i for i, _rec in auto.get(w, [])]
+        for a, b in _runs(new_days):
+            to_add.append([_gen_id("absence"), w, a, b, AUTO_ABSENCE_REASON, _now_iso(), ""])
+    for i in sorted(to_delete, reverse=True):
+        ws.delete_rows(i)
+    if to_add:
+        ws.append_rows(to_add)
+    if to_delete or to_add:
+        get_absences.clear()
+    return n_add, n_del
+
+
 @_write_op
 def add_absences(workers, start_date, end_date, reason="", weekdays=""):
     """一次替多位移工登記同一段休假，用一次 API 請求寫入。"""

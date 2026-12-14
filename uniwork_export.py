@@ -221,6 +221,8 @@ ROW_RE = re.compile(r"(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})(?:\s*\+\s*(\d+(?:\.\
 ID_RE = re.compile(r"(?<!\d)(\d{4,12})\s+0\d{8,9}(?!\d)")
 SITE_DAYS_OK = set()  # 網站加班「確實讀到資料」的日期；沒在裡面的日子不可拿打卡推算去蓋掉舊值
 SITE_OT = {}  # {(日期 ISO, 網站員工編號): 網站顯示的加班時數}；run_months 每次會重填
+SITE_LEAVE = {}  # {日期 ISO: {網站員工編號, ...}}：該天員工狀態頁顯示「休假」的人
+LEAVE_DAYS_OK = set()  # 休假「確實讀到名單」的日期（頁面有出現員工列才算）；沒讀到的日子不可據此改動休假紀錄
 
 
 def parse_status_rows(row_texts):
@@ -234,12 +236,28 @@ def parse_status_rows(row_texts):
     return out
 
 
+def parse_leave_rows(row_texts):
+    """員工狀態頁每列文字 → (讀到的員工編號集合, 休假的員工編號集合)。
+    休假＝狀態顯示「休假」且沒有上下班時間。純文字解析，不做任何網站操作。"""
+    seen, leave = set(), set()
+    for t in row_texts:
+        i = ID_RE.search(t)
+        if not i:
+            continue
+        seen.add(i.group(1))
+        if "休假" in t and not ROW_RE.search(t):
+            leave.add(i.group(1))
+    return seen, leave
+
+
 def _read_overtime_days(page, month, report, day_range=None):
     """唯讀：逐日用網址（?e=日期）切到員工狀態頁，讀每個人當天網站顯示的「+nH」。
     只有 GET 與讀文字，不點任何按鈕。昨天以前的日子才讀（今天還沒下班）。"""
     y, mo = int(month[:4]), int(month[5:7])
     d = date(y, mo, 1)
-    last = min((date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)), date.today() - timedelta(days=1))
+    today = date.today()
+    # 加班只讀到昨天（今天還沒下班）；休假則讀到今天，這樣今天排休的人當天就能擋住派工
+    last = min((date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)), today)
     if day_range:  # 只讀指定區間內的日子（網頁上選了日期區間時）
         d = max(d, day_range[0])
         last = min(last, day_range[1])
@@ -249,11 +267,16 @@ def _read_overtime_days(page, month, report, day_range=None):
             page.goto(f"{PLACES_URL}?s=&e={d.isoformat()}&m={month}", wait_until="networkidle")
             rows = page.locator("tr")
             texts = [rows.nth(i).inner_text() for i in range(rows.count())]
-            got = parse_status_rows(texts)
-            for sid, ot in got.items():
-                SITE_OT[(d.isoformat(), sid)] = ot
-            if got:
-                SITE_DAYS_OK.add(d.isoformat())
+            seen, leave = parse_leave_rows(texts)
+            if seen:
+                LEAVE_DAYS_OK.add(d.isoformat())
+                SITE_LEAVE[d.isoformat()] = leave
+            if d < today:
+                got = parse_status_rows(texts)
+                for sid, ot in got.items():
+                    SITE_OT[(d.isoformat(), sid)] = ot
+                if got:
+                    SITE_DAYS_OK.add(d.isoformat())
             n_days += 1
         except Exception as e:
             n_fail += 1
@@ -267,6 +290,8 @@ def run_months(login_url, months, headed, read_overtime=True, day_range=None):
     read_overtime=True 時另外唯讀抓網站顯示的加班時數放進 SITE_OT。"""
     SITE_OT.clear()
     SITE_DAYS_OK.clear()
+    SITE_LEAVE.clear()
+    LEAVE_DAYS_OK.clear()
     user, pw, login_url = get_credentials(login_url)
     os.makedirs(OUT_DIR, exist_ok=True)
     guard = Guard()

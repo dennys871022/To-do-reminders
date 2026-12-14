@@ -125,6 +125,27 @@ def process_month(month, path, workers, date_from=None, date_to=None):
             "records": records, "problems": problems}
 
 
+def sync_leaves(options):
+    """把網站員工狀態頁讀到的「休假」同步到代辦系統的休假紀錄（再由休假紀錄帶到派工擋人、每日工時備註、工時單）。
+    回傳 (新增天數, 移除天數)，沒讀到任何一天就回傳 None。失敗只印訊息，不影響工時同步。"""
+    read_days = set(uniwork_export.LEAVE_DAYS_OK)
+    if not read_days:
+        print("休假：網站名單一天都沒讀到，休假紀錄不動")
+        return None
+    site_leave = dict(uniwork_export.SITE_LEAVE)
+    leaves = {}
+    for opt in options:
+        sid = data_store.worker_id_of(opt)
+        leaves[opt] = {d for d, ids in site_leave.items() if sid in ids}
+    try:
+        n_add, n_del = data_store.sync_site_leaves(leaves, read_days)
+    except Exception as e:
+        print(f"休假同步發生錯誤：{type(e).__name__}" + ("" if os.environ.get("GITHUB_ACTIONS") else f": {e}"))
+        return None
+    print(f"休假：讀了 {len(read_days)} 天，新增 {n_add} 天、移除 {n_del} 天")
+    return n_add, n_del
+
+
 def build_success_message(results, today):
     """同步成功的 Discord 訊息：只顯示同步日期與資料更新到哪一天，不含姓名與工時。"""
     dates = [d for res in results for (d, *_rest) in res["records"]]
@@ -199,7 +220,9 @@ def main(if_needed=False, manual=False, date_range=None):
     _load_local_settings()
     _mark(status="running", started_at=datetime.now(timezone.utc).isoformat())
     uniwork_export.OUT_DIR = SYNC_TMP_DIR
-    workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in data_store.get_options("worker")]
+    worker_options = list(data_store.get_options("worker"))
+    workers = [(data_store.worker_id_of(w), data_store.worker_name_of(w)) for w in worker_options]
+    leave_result = None
     ok = True
     results = []
     try:
@@ -218,6 +241,7 @@ def main(if_needed=False, manual=False, date_range=None):
         if any(paths.values()) and not uniwork_export.SITE_DAYS_OK and today.day > 1:
             print("網站加班一天都沒讀到：沿用已存的工時，沒有已存值的日子暫用打卡推算")
             _notify_failure("網站加班讀取不到（可能網站改版），這次已沿用原有工時，請檢查")
+        leave_result = sync_leaves(worker_options)
         for month in months:
             try:
                 res = process_month(month, paths.get(month), workers, iso_from, iso_to)
@@ -241,6 +265,8 @@ def main(if_needed=False, manual=False, date_range=None):
         _discord(build_success_message(results, today))
         dates = [d for res in results for (d, *_rest) in res["records"]]
         span = f"已同步 {iso_from[5:]}～{iso_to[5:]}，" if date_range else ""
+        if leave_result and any(leave_result):
+            span += f"休假 +{leave_result[0]}／-{leave_result[1]} 天，"
         _mark(status="ok", message=f"{span}資料更新至 {max(dates) if dates else '（尚無打卡資料）'}", finished_at=finished, last_ok_at=finished)
     else:
         _mark(status="error", message="同步失敗，請看電腦上的 sync_log.txt 或 Discord 通知", finished_at=finished)
