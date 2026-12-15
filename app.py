@@ -1452,7 +1452,7 @@ def _assignment_labels(start, end, partial_only=False):
 
 
 def _reward_labels(start, end):
-    """{(日期, 工號): ['打石獎勵', ...]}：有獎勵時數的人，接在派工事項後面顯示。
+    """{(日期, 工號): ['打石獎勵', ...]}：有獎勵時數的人，工時單備註寫這個。
     原因已經含「獎勵」兩個字就不重複；沒填原因就只寫「獎勵」。"""
     out = {}
     for r in data_store.get_rewards():
@@ -1468,7 +1468,7 @@ def _reward_labels(start, end):
 
 
 def _month_notes(year, month, workers):
-    """每人每天的備註：休假／回國（來自休假登記）＋獎勵原因。回傳 {(日期, 工號): 文字}。"""
+    """工時單每人每天的備註：只有休假／回國（來自休假登記）與獎勵原因。回傳 {(日期, 工號): 文字}。"""
     import calendar
     ndays = calendar.monthrange(year, month)[1]
     name_to_id = {w: data_store.worker_id_of(w) for _i, _n, w in workers}
@@ -1484,15 +1484,10 @@ def _month_notes(year, month, workers):
                     notes[(ds, wid)] = work_hours.absence_note(a)
             except (ValueError, TypeError):
                 continue
-    # 派工事項＋獎勵接在一起：「下午FDA借工、加班FDA借工、打石獎勵」。
-    # 沒有獎勵時只寫有指定時段的派工（整天的是預設，不寫）；有獎勵時整天的派工也寫上，讓獎勵有對應的事項
-    first, last = date(year, month, 1), date(year, month, ndays)
+    # 工時單備註只寫休假／回國與獎勵（例如「打石獎勵」），不寫派工的工作內容或時段
     try:
-        rewards = _reward_labels(first, last)
-        partial = _assignment_labels(first, last, partial_only=True)
-        every = _assignment_labels(first, last) if rewards else {}
-        for key in set(partial) | set(rewards):
-            labels = list(every.get(key, partial.get(key, []))) + rewards.get(key, [])
+        first, last = date(year, month, 1), date(year, month, ndays)
+        for key, labels in _reward_labels(first, last).items():
             if labels:
                 notes[key] = (notes[key] + "；" if key in notes else "") + "、".join(labels)
     except Exception:
