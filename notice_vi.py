@@ -4,7 +4,7 @@ notice_vi.py
 把「某一天的派工」整理成【越南文＋中文對照】的通知，推到 Discord，
 你再從 Discord 複製貼到 LINE 移工群組。移工一律用工號稱呼。
 
-- 翻譯用 Claude AI（Secrets / 環境變數 ANTHROPIC_API_KEY），一次把當天所有的字翻完；
+- 翻譯用 AI：優先 Gemini（免費額度，GEMINI_API_KEY），沒設才用 Claude（ANTHROPIC_API_KEY），一次把當天所有的字翻完；
   翻過的詞存到試算表「Glossary」分頁，下次直接用、前後一致；你在網站詞庫改過的(manual)永遠優先，AI 不會蓋掉。
 - 每則內容：中文（工程師看）＋越南文（移工看）＋地點＋指派人。
 - 手動：網站「每日派工總表」下方的「越南文派工通知」。
@@ -26,7 +26,8 @@ import requests
 import data_store
 
 TZ = ZoneInfo("Asia/Taipei")
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_GEMINI = "gemini-2.5-flash"
+DEFAULT_CLAUDE = "claude-sonnet-5-5"
 SHIFT_ORDER = ["上午", "下午", "加班"]
 SHIFT_LABEL = {"上午": "Buổi sáng 上午", "下午": "Buổi chiều 下午", "加班": "Tăng ca 加班"}
 ALL_DAY_LABEL = "Cả ngày 全天"
@@ -102,27 +103,42 @@ SYSTEM_PROMPT = (
 )
 
 
-def _ask_claude(items, glossary_hint):
-    key = _secret("ANTHROPIC_API_KEY")
-    if not key:
-        raise RuntimeError("缺少 ANTHROPIC_API_KEY（在 Streamlit Secrets 與 GitHub Actions Secrets 各設一份）")
+def _ask_ai(items, glossary_hint):
+    """優先用 Gemini(有免費額度，GEMINI_API_KEY)；沒設才用 Claude(ANTHROPIC_API_KEY)。"""
+    gkey, akey = _secret("GEMINI_API_KEY"), _secret("ANTHROPIC_API_KEY")
+    if not gkey and not akey:
+        raise RuntimeError("缺少 GEMINI_API_KEY（在 Streamlit Secrets 與 GitHub Actions Secrets 各設一份）")
     user = ("詞庫(已確認譯法)：\n" + json.dumps(glossary_hint, ensure_ascii=False) +
             "\n\n請翻譯：\n" + json.dumps([{"zh": z, "kind": k} for z, k in items], ensure_ascii=False))
     last = None
     for attempt in range(3):
         try:
-            r = requests.post("https://api.anthropic.com/v1/messages", timeout=90,
-                headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": _secret("ANTHROPIC_MODEL", DEFAULT_MODEL), "max_tokens": 4096, "temperature": 0,
-                      "system": SYSTEM_PROMPT, "messages": [{"role": "user", "content": user}]})
-            if r.status_code >= 400:
-                raise RuntimeError(f"Claude API {r.status_code}: {r.text[:200]}")
-            text = "".join(b.get("text", "") for b in r.json().get("content", []))
+            if gkey:
+                model = _secret("GEMINI_MODEL", DEFAULT_GEMINI)
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", timeout=90,
+                    headers={"x-goog-api-key": gkey, "content-type": "application/json"},
+                    json={"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                          "contents": [{"role": "user", "parts": [{"text": user}]}],
+                          "generationConfig": {"temperature": 0, "maxOutputTokens": 8192,
+                                               "responseMimeType": "application/json"}})
+                if r.status_code >= 400:
+                    raise RuntimeError(f"Gemini API {r.status_code}: {r.text[:200]}")
+                parts = r.json()["candidates"][0]["content"]["parts"]
+                text = "".join(x.get("text", "") for x in parts)
+            else:
+                r = requests.post("https://api.anthropic.com/v1/messages", timeout=90,
+                    headers={"x-api-key": akey, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                    json={"model": _secret("ANTHROPIC_MODEL", DEFAULT_CLAUDE), "max_tokens": 4096, "temperature": 0,
+                          "system": SYSTEM_PROMPT, "messages": [{"role": "user", "content": user}]})
+                if r.status_code >= 400:
+                    raise RuntimeError(f"Claude API {r.status_code}: {r.text[:200]}")
+                text = "".join(b.get("text", "") for b in r.json().get("content", []))
             m = re.search(r"\{.*\}", text, re.S)
             return json.loads(m.group(0))
         except Exception as e:
             last = e
-            time.sleep(2 * (attempt + 1))
+            time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"AI 翻譯失敗：{last}")
 
 
@@ -134,7 +150,7 @@ def translate(notices):
     new = []
     if todo:
         hint = dict(list(gl.items())[:150])
-        got = _ask_claude(todo, hint)
+        got = _ask_ai(todo, hint)
         pairs = {z: str(got.get(z, "")).strip() for z, _ in todo if str(got.get(z, "")).strip()}
         if pairs:
             data_store.add_glossary_ai(pairs)
