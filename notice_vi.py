@@ -26,7 +26,7 @@ import requests
 import data_store
 
 TZ = ZoneInfo("Asia/Taipei")
-DEFAULT_GEMINI = "gemini-2.5-flash"
+DEFAULT_GEMINI = "gemini-4-hydrogen"
 DEFAULT_CLAUDE = "claude-sonnet-5-5"
 SHIFT_ORDER = ["上午", "下午", "加班"]
 SHIFT_LABEL = {"上午": "Buổi sáng 上午", "下午": "Buổi chiều 下午", "加班": "Tăng ca 加班"}
