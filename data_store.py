@@ -1098,6 +1098,46 @@ def get_sync_state():
     return {str(r["key"]): str(r["value"]) for r in _sync_ws().get_all_records(expected_headers=SYNC_HEADERS)}
 
 
+
+# ====================================================================
+# 越南文詞庫（Glossary）：中文 → 越南文，AI 翻過的會存起來，人工改過的優先
+# ====================================================================
+GLOSSARY_HEADERS = ["zh", "vi", "source", "updated_at"]
+
+
+@_cache_resource(ttl=300)
+@_read_op
+def _glossary_ws():
+    return _get_or_create_worksheet(_open_spreadsheet(), "Glossary", GLOSSARY_HEADERS)
+
+
+@_read_op
+def get_glossary():
+    """不快取，每次讀最新：[{zh, vi, source, updated_at}]。"""
+    return _glossary_ws().get_all_records(expected_headers=GLOSSARY_HEADERS)
+
+
+@_write_op
+def add_glossary_ai(pairs):
+    """pairs: {中文: 越南文}。只新增沒有的詞，已存在（尤其是人工改過的）絕不覆蓋。"""
+    ws = _glossary_ws()
+    have = {str(r[0]).strip() for r in ws.get_all_values()[1:] if r}
+    now = _now_iso()
+    rows = [[zh, vi, "ai", now] for zh, vi in pairs.items() if zh.strip() and zh.strip() not in have]
+    if rows:
+        ws.append_rows(rows)
+
+
+@_write_op
+def save_glossary(rows):
+    """整張詞庫存回去(網站的詞庫編輯器用)。rows: [{zh, vi, source}]；被改過的列標成 manual。"""
+    ws = _glossary_ws()
+    now = _now_iso()
+    out = [GLOSSARY_HEADERS] + [[str(r["zh"]).strip(), str(r["vi"]).strip(), str(r.get("source", "manual")), now]
+                                for r in rows if str(r.get("zh", "")).strip()]
+    ws.clear()
+    ws.update(values=out, range_name="A1")
+
 @_write_op
 def set_sync_state(**kv):
     """寫入／更新同步狀態的幾個欄位（沒有就新增一列）。"""

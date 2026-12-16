@@ -305,6 +305,22 @@ def _build_urgent_only_text(active_todos, today, test_mode=False):
     return len(items), "\n".join(lines)
 
 
+def _send_vi_notice(today):
+    """17:00 晚報之後，順便把「明天」的派工翻成越南文(中越對照)推到 Discord。
+    任何錯誤都只印出來、不影響上面的晚報；今天已在網站手動發過同一天就不重複。"""
+    try:
+        import notice_vi
+        day = today + timedelta(days=1)
+        n = notice_vi.run(day)
+        print(f"[越南文派工通知] {day}：{n} 則")
+    except Exception as e:
+        print(f"[越南文派工通知] 失敗（不影響晚報）：{e}")
+        try:
+            send_discord_message(f"⚠ 越南文派工通知產生失敗：{str(e)[:300]}")
+        except Exception:
+            pass
+
+
 def run(now_utc, force=False):
     now_local = now_utc.astimezone(TZ)
     today = now_local.date()
@@ -312,6 +328,7 @@ def run(now_utc, force=False):
 
     include_tomorrow = False
     remind_days = (0, 1)
+    vi_after = False
     if force:
         report_type = "full"
         include_tomorrow = True
@@ -329,6 +346,7 @@ def run(now_utc, force=False):
         print(f"[對應時段] {slot_label}")
         report_type = "urgent_only" if slot_label == "13:30" else "full"
         include_tomorrow = slot.hour >= 12  # 17:00 晚報加上明日預告
+        vi_after = slot.hour >= 12          # 17:00 晚報之後，再發明天的越南文派工通知
         remind_days = (1,) if slot.hour >= 12 else (0,)  # 僅提醒事項：前一天 17:00 提醒「明天」、當天 08:00 提醒「今天」
 
     todos = data_store.get_todos()
@@ -344,6 +362,8 @@ def run(now_utc, force=False):
     print(f"[判斷結果] 本次報告涵蓋 {total} 筆事項")
     if total == 0:
         print("目前沒有需要提醒的事項。")
+        if vi_after:
+            _send_vi_notice(today)
         return
 
     try:
@@ -355,6 +375,8 @@ def run(now_utc, force=False):
         raise SystemExit(1)  # 讓 workflow 顯示紅色失敗，方便及早發現
 
     print(f"已推播 1 則訊息（涵蓋 {total} 筆事項）。")
+    if vi_after:
+        _send_vi_notice(today)
 
     # 注意：這裡刻意不再逐筆更新 last_reminder_at。新的提醒模型是「時間到就發當下的快照」，
     # 完全不看這個欄位；逐筆更新會讓每筆事項多打 1～3 次 Google API（30 筆事項就是近百次寫入），

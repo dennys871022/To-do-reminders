@@ -1064,8 +1064,67 @@ def _dispatch_by(d):
     return txt
 
 
+def render_vi_notice_panel():
+    """越南文(中越對照)派工通知：預覽、發到 Discord、詞庫。整段包 try，出錯不影響派工總表。"""
+    try:
+        import notice_vi
+        if not hasattr(data_store, "get_glossary"):
+            st.caption("（越南文通知需要重新啟動網站才會生效：右下角 Manage app → Reboot app）")
+            return
+        with st.expander("📣 越南文派工通知（中越對照）", expanded=bool(st.session_state.get("mwms_ok"))):
+            if not _mwms_unlocked():
+                return
+            st.caption("每天 17:00 晚報後會自動把「明天」的派工發到 Discord；早下班想先發，就在這裡按。"
+                       "內容是中文＋越南文＋地點＋指派人，移工只用工號。")
+            day = st.date_input("派工日期", value=notice_vi.tomorrow(), key="vi_notice_day")
+            c1, c2 = st.columns(2)
+            if c1.button("🔍 產生預覽", key="vi_preview_btn"):
+                with st.spinner("AI 翻譯中…(約 10~30 秒)"):
+                    head, blocks, new = notice_vi.build(day)
+                st.session_state["vi_preview"] = {"day": day.isoformat(), "head": head, "blocks": blocks, "new": new}
+            pv = st.session_state.get("vi_preview")
+            if pv and pv["day"] == day.isoformat():
+                if not pv["blocks"]:
+                    st.info("這一天沒有派工資料。")
+                else:
+                    msgs = notice_vi.chunk(pv["head"], pv["blocks"])
+                    if pv["new"]:
+                        st.warning("這些詞是 AI 新翻的，請看一下有沒有翻錯（可到下面詞庫修改）：" + "、".join(pv["new"][:20]))
+                    st.caption(f"共 {len(msgs)} 則，右上角的圖示可一鍵複製")
+                    for m in msgs:
+                        st.code(m, language=None)
+                    if c2.button("📤 發送到 Discord", key="vi_send_btn"):
+                        try:
+                            notice_vi.send_discord(day, msgs, pv["new"])
+                            notice_vi.mark_sent(day)
+                            st.success("已發送到 Discord，到頻道複製貼到 LINE 即可。")
+                        except Exception as e:
+                            st.error(f"發送失敗：{e}")
+            with st.expander("📖 越南文詞庫（改了之後 AI 就會照你的用法）"):
+                import pandas as pd
+                rows = data_store.get_glossary()
+                df = pd.DataFrame(rows, columns=["zh", "vi", "source", "updated_at"]) if rows else \
+                    pd.DataFrame(columns=["zh", "vi", "source", "updated_at"])
+                edited = st.data_editor(df[["zh", "vi", "source"]], num_rows="dynamic", hide_index=True,
+                                        column_config={"zh": "中文", "vi": "越南文", "source": st.column_config.TextColumn("來源", disabled=True)},
+                                        key="vi_glossary_editor", width="stretch")
+                if st.button("💾 儲存詞庫", key="vi_glossary_save"):
+                    old = {str(r["zh"]): str(r["vi"]) for r in rows}
+                    out = []
+                    for r in edited.to_dict("records"):
+                        zh, vi = str(r.get("zh") or "").strip(), str(r.get("vi") or "").strip()
+                        if zh and vi:
+                            out.append({"zh": zh, "vi": vi, "source": r.get("source") if old.get(zh) == vi and r.get("source") else "manual"})
+                    data_store.save_glossary(out)
+                    st.success("已儲存。")
+    except Exception as e:
+        st.caption(f"（越南文通知暫時無法使用：{type(e).__name__}）")
+
+
 def render_dispatch_tab():
     st.subheader("📅 每日派工總表")
+
+    render_vi_notice_panel()
 
     pick_date = st.date_input("選擇日期", value=datetime_now_taipei_date(), key="dispatch_board_date")
 

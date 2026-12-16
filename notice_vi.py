@@ -1,0 +1,249 @@
+"""
+notice_vi.py
+-------------------
+把「某一天的派工」整理成【越南文＋中文對照】的通知，推到 Discord，
+你再從 Discord 複製貼到 LINE 移工群組。移工一律用工號稱呼。
+
+- 翻譯用 Claude AI（Secrets / 環境變數 ANTHROPIC_API_KEY），一次把當天所有的字翻完；
+  翻過的詞存到試算表「Glossary」分頁，下次直接用、前後一致；你在網站詞庫改過的(manual)永遠優先，AI 不會蓋掉。
+- 每則內容：中文（工程師看）＋越南文（移工看）＋地點＋指派人。
+- 手動：網站「每日派工總表」下方的「越南文派工通知」。
+- 自動：GitHub Actions「vi_notice.yml」，由 cron-job.org 每天 17:20 觸發，預設發「明天」的派工。
+  今天已經在網站手動發過同一天，就不會重複發。
+
+命令列：python notice_vi.py [--day 2026-12-18] [--dry] [--force]
+"""
+import json
+import os
+import re
+import sys
+import time
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import requests
+
+import data_store
+
+TZ = ZoneInfo("Asia/Taipei")
+DEFAULT_MODEL = "claude-sonnet-5-5"
+SHIFT_ORDER = ["上午", "下午", "加班"]
+SHIFT_LABEL = {"上午": "Buổi sáng 上午", "下午": "Buổi chiều 下午", "加班": "Tăng ca 加班"}
+ALL_DAY_LABEL = "Cả ngày 全天"
+WEEKDAY_VI = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+WEEKDAY_ZH = ["一", "二", "三", "四", "五", "六", "日"]
+_SPLIT = re.compile(r"[、,，/＋+]")
+_CJK = re.compile(r"[一-鿿]")
+
+
+def _secret(name, default=""):
+    try:
+        import streamlit as st
+        if name in st.secrets:
+            return str(st.secrets[name])
+    except Exception:
+        pass
+    return os.environ.get(name, default)
+
+
+def tomorrow():
+    return datetime.now(TZ).date() + timedelta(days=1)
+
+
+# ----------------------------------------------------------------- 資料
+def collect(day):
+    """{工號: [項目…]}：這一天每位移工被派到的事項。"""
+    todos = {str(t["id"]): t for t in data_store.get_todos()}
+    out = {}
+    for d in data_store.get_dispatches():
+        t = todos.get(str(d.get("todo_id")))
+        try:
+            s, e = date.fromisoformat(str(d["start_date"])), date.fromisoformat(str(d["end_date"]))
+        except (ValueError, TypeError, KeyError):
+            continue
+        if t is None or not (s <= day <= e):
+            continue
+        item = {"shifts": data_store.split_shifts(d.get("shift", "")),
+                "task": str(t.get("task", "")).strip(), "location": str(t.get("location", "")).strip(),
+                "engineer": str(t.get("engineer", "")).strip(),
+                "time": data_store.normalize_time(t.get("event_time", "")) if t.get("event_time") else ""}
+        for w in data_store.split_workers(d.get("workers", "")):
+            out.setdefault(data_store.worker_id_of(w), []).append(item)
+    for lst in out.values():
+        lst.sort(key=lambda it: min((SHIFT_ORDER.index(s) for s in it["shifts"]), default=-1))
+    return out
+
+
+def _terms_of(notices):
+    """要翻譯的字串：[(中文, 種類)]，種類 task / place / name。"""
+    seen, terms = set(), []
+    def add(txt, kind):
+        for piece in [txt] + [p.strip() for p in _SPLIT.split(txt)]:
+            if piece and _CJK.search(piece) and piece not in seen:
+                seen.add(piece)
+                terms.append((piece, kind))
+    for lst in notices.values():
+        for it in lst:
+            add(it["task"], "task"); add(it["location"], "place"); add(it["engineer"], "name")
+    return terms
+
+
+# ----------------------------------------------------------------- 翻譯
+SYSTEM_PROMPT = (
+    "你是台灣營造工地的中越翻譯。把工地派工指示的繁體中文翻成越南移工看得懂、準確、自然的越南文。\n"
+    "規則：\n"
+    "1. 用工地實際會用的詞，句子簡短直接，不要加原文沒有的內容，也不要省略原文的任何資訊。\n"
+    "2. 數字、編號、英文縮寫、型號、單位原樣保留（例如 FDA、BOT、2F、B1、RC）。\n"
+    "3. kind=task 是工作內容；kind=place 是地點(專有地名/工地名稱：能用通用越南文說法就用，否則保留原文並在後面不加解釋)；"
+    "kind=name 是人名：給出漢越音(Hán-Việt)寫法，例如 林智捷 → Lâm Trí Tiệp。\n"
+    "4. 含頓號的多項工作，逐項翻譯並用逗號連接。\n"
+    "5. 「詞庫」是已確認的標準譯法，遇到相同或相關詞務必沿用。\n"
+    "只輸出一個 JSON 物件：{\"中文原文\": \"越南文\", ...}，key 必須和輸入的 zh 完全一樣，不要任何其他文字。"
+)
+
+
+def _ask_claude(items, glossary_hint):
+    key = _secret("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("缺少 ANTHROPIC_API_KEY（在 Streamlit Secrets 與 GitHub Actions Secrets 各設一份）")
+    user = ("詞庫(已確認譯法)：\n" + json.dumps(glossary_hint, ensure_ascii=False) +
+            "\n\n請翻譯：\n" + json.dumps([{"zh": z, "kind": k} for z, k in items], ensure_ascii=False))
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.post("https://api.anthropic.com/v1/messages", timeout=90,
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                json={"model": _secret("ANTHROPIC_MODEL", DEFAULT_MODEL), "max_tokens": 4096, "temperature": 0,
+                      "system": SYSTEM_PROMPT, "messages": [{"role": "user", "content": user}]})
+            if r.status_code >= 400:
+                raise RuntimeError(f"Claude API {r.status_code}: {r.text[:200]}")
+            text = "".join(b.get("text", "") for b in r.json().get("content", []))
+            m = re.search(r"\{.*\}", text, re.S)
+            return json.loads(m.group(0))
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"AI 翻譯失敗：{last}")
+
+
+def translate(notices):
+    """回傳 ({中文: 越南文}, [這次新用 AI 翻的詞])。詞庫有的直接用，其餘一次丟給 Claude。"""
+    gl = {str(r["zh"]).strip(): str(r["vi"]).strip() for r in data_store.get_glossary() if str(r.get("zh", "")).strip()}
+    terms = _terms_of(notices)
+    todo = [(z, k) for z, k in terms if z not in gl]
+    new = []
+    if todo:
+        hint = dict(list(gl.items())[:150])
+        got = _ask_claude(todo, hint)
+        pairs = {z: str(got.get(z, "")).strip() for z, _ in todo if str(got.get(z, "")).strip()}
+        if pairs:
+            data_store.add_glossary_ai(pairs)
+            gl.update(pairs)
+            new = list(pairs)
+    return gl, new
+
+
+def _tr(gl, text):
+    text = str(text or "").strip()
+    if not text:
+        return ""
+    if text in gl:
+        return gl[text]
+    pieces = [p.strip() for p in _SPLIT.split(text) if p.strip()]
+    return ", ".join(gl.get(p, p) for p in pieces) if len(pieces) > 1 else text
+
+
+# ----------------------------------------------------------------- 排版
+def _sort_key(wid):
+    m = re.match(r"^(\d+)", wid)
+    return (0, int(m.group(1)), wid) if m else (1, 0, wid)
+
+
+def build(day):
+    """回傳 (標題, [每位移工一段], 新機器翻譯的詞)。"""
+    notices = collect(day)
+    head = (f"📋 PHÂN CÔNG NGÀY {day.day:02d}/{day.month:02d} ({WEEKDAY_VI[day.weekday()]})\n"
+            f"   派工 {day.month}/{day.day}（週{WEEKDAY_ZH[day.weekday()]}）")
+    if not notices:
+        return head, [], []
+    gl, new = translate(notices)
+    blocks = []
+    for wid in sorted(notices, key=_sort_key):
+        lines = [f"▶ Số 工號 {wid}"]
+        for it in notices[wid]:
+            when = " + ".join(SHIFT_LABEL[s] for s in it["shifts"]) or ALL_DAY_LABEL
+            lines.append(f"• {when}")
+            lines.append(f"  VI: {_tr(gl, it['task'])}")
+            lines.append(f"  中: {it['task']}")
+            if it["location"]:
+                loc = _tr(gl, it["location"])
+                lines.append(f"  📍 {loc}" if loc == it["location"] else f"  📍 {loc} / {it['location']}")
+            if it["time"]:
+                lines.append(f"  🕖 {it['time']}")
+            if it["engineer"]:
+                lines.append(f"  👤 Giao việc 指派: {_tr(gl, it['engineer'])} / {it['engineer']}")
+        blocks.append("\n".join(lines))
+    return head, blocks, new
+
+
+def chunk(head, blocks, limit=1800):
+    """Discord 單則上限 2000 字：依移工分段；每則外面包 ``` 方便一鍵複製。"""
+    msgs, cur = [], head
+    for b in blocks:
+        if len(cur) + len(b) + 2 > limit and cur != head:
+            msgs.append(cur)
+            cur = ""
+        cur = (cur + "\n\n" + b) if cur else b
+    msgs.append(cur)
+    return msgs
+
+
+# ----------------------------------------------------------------- 推播
+def send_discord(day, msgs, new_terms, nothing=False):
+    from discord_notify import send_discord_message
+    label = f"{day.month}/{day.day}（週{WEEKDAY_ZH[day.weekday()]}）"
+    if nothing:
+        send_discord_message(f"📣 {label} 沒有派工資料，不需要發越南文通知。")
+        return
+    intro = f"📣 {label} 越南文派工通知（中越對照），共 {len(msgs)} 則，請照順序複製貼到 LINE 群組："
+    if new_terms:
+        intro += "\n🆕 這次新翻的詞（請到網站詞庫確認）：" + "、".join(new_terms[:15])
+    send_discord_message(intro)
+    for m in msgs:
+        time.sleep(1.2)
+        send_discord_message("```\n" + m + "\n```")
+
+
+def mark_sent(day):
+    data_store.set_sync_state(vi_notice_day=day.isoformat(),
+                              vi_notice_sent_at=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"))
+
+
+def already_sent(day):
+    return data_store.get_sync_state().get("vi_notice_day", "") == day.isoformat()
+
+
+def run(day, dry=False, force=False):
+    if not dry and not force and already_sent(day):
+        print(f"{day} 已經發過了，略過（要重發請加 --force）")
+        return 0
+    head, blocks, new = build(day)
+    if dry:
+        print(head)
+        for b in blocks:
+            print("\n" + b)
+        return len(blocks)
+    if not blocks:
+        send_discord(day, [], [], nothing=True)
+        return 0
+    msgs = chunk(head, blocks)
+    send_discord(day, msgs, new)
+    mark_sent(day)
+    return len(msgs)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    d = date.fromisoformat(a[a.index("--day") + 1]) if "--day" in a else tomorrow()
+    n = run(d, dry="--dry" in a, force="--force" in a)
+    print(f"完成：{d}，{n} 則")
