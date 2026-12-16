@@ -1173,3 +1173,47 @@ def clear_all_caches():
         clear = getattr(fn, "clear", None)
         if clear:
             clear()
+
+
+# ====================================================================
+# 越南文詞庫（派工通知翻譯用）：zh 中文詞 → vi 越南文；source = manual(人工填) / auto(機器翻，待確認)
+# ====================================================================
+GLOSSARY_HEADERS = ["zh", "vi", "source", "updated_at"]
+
+
+def _glossary_ws():
+    return _get_or_create_worksheet(_open_spreadsheet(), "Glossary", GLOSSARY_HEADERS)
+
+
+@_cache_data()
+@_read_op
+def get_glossary():
+    return _glossary_ws().get_all_records(expected_headers=GLOSSARY_HEADERS)
+
+
+@_write_op
+def upsert_glossary(zh, vi, source="manual"):
+    """新增或更新一筆詞庫。回傳 True 表示有寫入。"""
+    zh, vi = str(zh).strip(), str(vi).strip()
+    if not zh or not vi:
+        return False
+    ws = _glossary_ws()
+    col = ws.col_values(1)
+    row = [zh, vi, source, _now_iso()]
+    if zh in col:
+        ws.update(values=[row], range_name=f"A{col.index(zh) + 1}")
+    else:
+        ws.append_row(row)
+    get_glossary.clear()
+    return True
+
+
+@_write_op
+def delete_glossary(zh):
+    ws = _glossary_ws()
+    col = ws.col_values(1)
+    if zh in col:
+        ws.delete_rows(col.index(zh) + 1)
+        get_glossary.clear()
+        return True
+    return False
