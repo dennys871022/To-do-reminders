@@ -100,6 +100,9 @@ SYSTEM_PROMPT = (
     "kind=name 是人名：給出漢越音(Hán-Việt)寫法，例如 林智捷 → Lâm Trí Tiệp。\n"
     "4. 含頓號的多項工作，逐項翻譯並用逗號連接。\n"
     "5. 「詞庫」是已確認的標準譯法，遇到相同或相關詞務必沿用。\n"
+    "6. 現場補充：B5 是「B5類」，指營建混凝土再生碎塊(拆除混凝土破碎後的級配料)，不是型號，也不是紙張尺寸。\n"
+    "7. 若你有 Google 搜尋工具：遇到不確定的台灣營造術語，先查證它的意思，再找越南工人實際會用的說法"
+    "(可參考勞動部職安署的越語營造標示、越南營建中文詞彙)；查不到就用最通用、最容易懂的說法，絕對不要亂編。\n"
     "只輸出一個 JSON 物件：{\"中文原文\": \"越南文\", ...}，key 必須和輸入的 zh 完全一樣，不要任何其他文字。"
 )
 
@@ -116,17 +119,21 @@ def _ask_ai(items, glossary_hint):
         try:
             if gkey:
                 model = _secret("GEMINI_MODEL", DEFAULT_GEMINI)
-                r = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", timeout=90,
-                    headers={"x-goog-api-key": gkey, "content-type": "application/json"},
-                    json={"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                          "contents": [{"role": "user", "parts": [{"text": user}]}],
-                          "generationConfig": {"temperature": 0, "maxOutputTokens": 8192,
-                                               "responseMimeType": "application/json"}})
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                        "contents": [{"role": "user", "parts": [{"text": user}]}],
+                        "generationConfig": {"temperature": 0, "maxOutputTokens": 8192}}
+                hdr = {"x-goog-api-key": gkey, "content-type": "application/json"}
+                # 先開 Google 搜尋讓 Gemini 查證術語；免費額度不支援或出錯時，自動退回不搜尋(JSON 模式)
+                r = requests.post(url, headers=hdr, timeout=120, json={**body, "tools": [{"google_search": {}}]})
+                if r.status_code >= 400:
+                    print(f"Gemini 搜尋查證不可用({r.status_code})，改用不搜尋模式")
+                    body["generationConfig"]["responseMimeType"] = "application/json"
+                    r = requests.post(url, headers=hdr, timeout=90, json=body)
                 if r.status_code >= 400:
                     raise RuntimeError(f"Gemini API {r.status_code}: {r.text[:200]}")
                 parts = r.json()["candidates"][0]["content"]["parts"]
-                text = "".join(x.get("text", "") for x in parts)
+                text = "".join(x.get("text", "") for x in parts if not x.get("thought"))
             else:
                 r = requests.post("https://api.anthropic.com/v1/messages", timeout=90,
                     headers={"x-api-key": akey, "anthropic-version": "2023-06-01", "content-type": "application/json"},

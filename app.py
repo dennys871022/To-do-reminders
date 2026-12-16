@@ -1073,7 +1073,8 @@ def render_vi_notice_panel():
             return
         with st.expander("📣 越南文派工通知（中越對照）"):
             st.caption("每天 17:00 晚報後會自動把「明天」的派工發到 Discord；早下班想先發，就在這裡按。"
-                       "內容是中文＋越南文＋地點＋指派人，移工只用工號。")
+                       "內容是中文＋越南文＋地點＋指派人，移工只用工號。"
+                       "💡 派工事項請打重點、越短越好（例如「清淤泥」「樁頭修補」），翻出來移工才看得懂。")
             day = st.date_input("派工日期", value=notice_vi.tomorrow(), key="vi_notice_day")
             c1, c2 = st.columns(2)
             if c1.button("🔍 產生預覽", key="vi_preview_btn"):
