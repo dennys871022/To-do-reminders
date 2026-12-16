@@ -1064,58 +1064,8 @@ def _dispatch_by(d):
     return txt
 
 
-def render_notice_preview():
-    """越南文派工通知預覽（只看、不發送）＋詞庫編輯。出任何錯都只顯示一行小字，不影響派工總表。"""
-    try:
-        import notice_vi
-        import pandas as pd
-        with st.expander("📣 越南文派工通知預覽", expanded=False):
-            day = st.date_input("通知哪一天的派工", value=datetime_now_taipei_date() + timedelta(days=1), key="notice_day")
-            if st.button("產生預覽", key="notice_go"):
-                with st.spinner("整理並翻譯中…"):
-                    msgs, new_terms = notice_vi.build(day)
-                st.session_state["notice_msgs"] = msgs
-                st.session_state["notice_new"] = new_terms
-                st.session_state["notice_for"] = day.isoformat()
-            if st.session_state.get("notice_msgs") and st.session_state.get("notice_for") == day.isoformat():
-                for i, m in enumerate(st.session_state["notice_msgs"], 1):
-                    st.caption(f"訊息 {i}／{len(st.session_state['notice_msgs'])}（右上角可複製）")
-                    st.code(m, language=None)
-                if st.session_state.get("notice_new"):
-                    st.warning("這些詞是機器翻譯的，請在下方詞庫確認或修改：" + "、".join(st.session_state["notice_new"]))
-            st.markdown("**詞庫**（中文 → 越南文；改完按儲存，之後通知都會用你改的）")
-            rows = data_store.get_glossary()
-            df = pd.DataFrame(rows, columns=data_store.GLOSSARY_HEADERS)[["zh", "vi", "source"]] if rows else \
-                pd.DataFrame(columns=["zh", "vi", "source"])
-            df = df.rename(columns={"zh": "中文", "vi": "越南文", "source": "來源(auto=機器翻譯)"})
-            edited = st.data_editor(df, num_rows="dynamic", width="stretch", key="glossary_editor",
-                                    disabled=["來源(auto=機器翻譯)"])
-            if st.button("儲存詞庫", key="glossary_save"):
-                old = {str(r["zh"]).strip(): str(r["vi"]).strip() for r in rows}
-                new = {}
-                for _, r in edited.iterrows():
-                    z, v = str(r["中文"] or "").strip(), str(r["越南文"] or "").strip()
-                    if z and v and z != "None" and v != "None":
-                        new[z] = v
-                changed = 0
-                for z, v in new.items():
-                    if old.get(z) != v:
-                        data_store.upsert_glossary(z, v, "manual")
-                        changed += 1
-                for z in old:
-                    if z not in new:
-                        data_store.delete_glossary(z)
-                        changed += 1
-                _audit("編輯越南文詞庫", "glossary", f"{changed} 筆變更")
-                _flash(f"✅ 詞庫已儲存（{changed} 筆變更）")
-                st.rerun()
-    except Exception:
-        st.caption("（越南文通知預覽暫時無法顯示，不影響下面的派工總表）")
-
-
 def render_dispatch_tab():
     st.subheader("📅 每日派工總表")
-    render_notice_preview()
 
     pick_date = st.date_input("選擇日期", value=datetime_now_taipei_date(), key="dispatch_board_date")
 
