@@ -1071,9 +1071,7 @@ def render_vi_notice_panel():
         if not hasattr(data_store, "get_glossary"):
             st.caption("（越南文通知需要重新啟動網站才會生效：右下角 Manage app → Reboot app）")
             return
-        with st.expander("📣 越南文派工通知（中越對照）", expanded=bool(st.session_state.get("mwms_ok"))):
-            if not _mwms_unlocked():
-                return
+        with st.expander("📣 越南文派工通知（中越對照）"):
             st.caption("每天 17:00 晚報後會自動把「明天」的派工發到 Discord；早下班想先發，就在這裡按。"
                        "內容是中文＋越南文＋地點＋指派人，移工只用工號。")
             day = st.date_input("派工日期", value=notice_vi.tomorrow(), key="vi_notice_day")
