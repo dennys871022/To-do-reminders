@@ -1118,12 +1118,12 @@ def get_glossary():
 
 
 @_write_op
-def add_glossary_ai(pairs):
+def add_glossary_ai(pairs, source="ai"):
     """pairs: {中文: 越南文}。只新增沒有的詞，已存在（尤其是人工改過的）絕不覆蓋。"""
     ws = _glossary_ws()
     have = {str(r[0]).strip() for r in ws.get_all_values()[1:] if r}
     now = _now_iso()
-    rows = [[zh, vi, "ai", now] for zh, vi in pairs.items() if zh.strip() and zh.strip() not in have]
+    rows = [[zh, vi, source, now] for zh, vi in pairs.items() if zh.strip() and zh.strip() not in have]
     if rows:
         ws.append_rows(rows)
 

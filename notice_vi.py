@@ -93,7 +93,8 @@ def _terms_of(notices):
 SYSTEM_PROMPT = (
     "你是台灣營造工地的中越翻譯。把工地派工指示的繁體中文翻成越南移工看得懂、準確、自然的越南文。\n"
     "規則：\n"
-    "1. 用工地實際會用的詞，句子簡短直接，不要加原文沒有的內容，也不要省略原文的任何資訊。\n"
+    "1. 讀者是在台灣營造工地工作的越南移工，用越南工人口語裡真的會說、看得懂的字，簡短直接；"
+    "不要用書面或學術的難詞，不要加原文沒有的內容，也不要省略任何資訊。\n"
     "2. 數字、編號、英文縮寫、型號、單位原樣保留（例如 FDA、BOT、2F、B1、RC）。\n"
     "3. kind=task 是工作內容；kind=place 是地點(專有地名/工地名稱：能用通用越南文說法就用，否則保留原文並在後面不加解釋)；"
     "kind=name 是人名：給出漢越音(Hán-Việt)寫法，例如 林智捷 → Lâm Trí Tiệp。\n"
@@ -145,6 +146,14 @@ def _ask_ai(items, glossary_hint):
 def translate(notices):
     """回傳 ({中文: 越南文}, [這次新用 AI 翻的詞])。詞庫有的直接用，其餘一次丟給 Claude。"""
     gl = {str(r["zh"]).strip(): str(r["vi"]).strip() for r in data_store.get_glossary() if str(r.get("zh", "")).strip()}
+    try:   # 第一次：把種子詞庫(常用工地用語＋現場常見派工事項)寫進試算表；已有的不蓋
+        from glossary_seed import SEED
+        missing = {z: v for z, v in SEED.items() if z not in gl}
+        if missing:
+            data_store.add_glossary_ai(missing, source="seed")
+            gl.update(missing)
+    except Exception as e:
+        print(f"種子詞庫寫入略過：{e}")
     terms = _terms_of(notices)
     todo = [(z, k) for z, k in terms if z not in gl]
     new = []
