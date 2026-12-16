@@ -1087,6 +1087,9 @@ def render_vi_notice_panel():
                     st.info("這一天沒有派工資料。")
                 else:
                     msgs = notice_vi.chunk(pv["head"], pv["blocks"])
+                    if notice_vi.UNSURE or any("CHƯA DỊCH" in b for b in pv["blocks"]):
+                        st.error("⛔ 有詞 AI 沒把握、沒有翻（標 ⚠ 未翻）。請到下面詞庫補上越南文，再重新產生預覽；補好之前不建議發給工人。"
+                                 + ("：" + "、".join(notice_vi.UNSURE[:15]) if notice_vi.UNSURE else ""))
                     if pv["new"]:
                         st.warning("這些詞是 AI 新翻的，請看一下有沒有翻錯（可到下面詞庫修改）：" + "、".join(pv["new"][:20]))
                     st.caption(f"共 {len(msgs)} 則，右上角的圖示可一鍵複製")

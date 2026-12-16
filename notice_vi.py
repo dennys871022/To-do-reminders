@@ -103,7 +103,12 @@ SYSTEM_PROMPT = (
     "6. 現場補充：B5 是「B5類」，指營建混凝土再生碎塊(拆除混凝土破碎後的級配料)，不是型號，也不是紙張尺寸。\n"
     "7. 若你有 Google 搜尋工具：遇到不確定的台灣營造術語，先查證它的意思，再找越南工人實際會用的說法"
     "(可參考勞動部職安署的越語營造標示、越南營建中文詞彙)；查不到就用最通用、最容易懂的說法，絕對不要亂編。\n"
-    "只輸出一個 JSON 物件：{\"中文原文\": \"越南文\", ...}，key 必須和輸入的 zh 完全一樣，不要任何其他文字。"
+    "【嚴格禁止亂翻譯】這些指示會直接發給工人照著做，翻錯可能出工安與施工錯誤：\n"
+    "A. 只准翻譯原文有的意思：不准猜測、不准補充、不准意譯成別的工作、不准省略。\n"
+    "B. 沒有把握的詞（不確定意思、不確定越南工人怎麼說、可能有兩種以上解讀）一律回傳 \"UNSURE\"，由人工處理；寧可不翻，不可亂翻。\n"
+    "C. 數字、數量、日期、英文代號與編號必須和原文完全一致，一個都不能少、不能改。\n"
+    "D. 專有名詞(地名、工地名、單位名)不確定時，保留原文，不要自己創造越南文名稱。\n"
+    "只輸出一個 JSON 物件：{\"中文原文\": \"越南文或UNSURE\", ...}，key 必須和輸入的 zh 完全一樣，不要任何其他文字。"
 )
 
 
@@ -150,6 +155,21 @@ def _ask_ai(items, glossary_hint):
     raise RuntimeError(f"AI 翻譯失敗：{last}")
 
 
+UNSURE = []   # 這次 AI 沒把握、沒翻的詞(不會存進詞庫)
+
+
+def _valid_translation(zh, vi):
+    """擋掉不可靠的翻譯：空白、UNSURE、還夾著中文字、數字或英文代號和原文對不上。"""
+    if not vi or vi.upper() == "UNSURE" or _CJK.search(vi):
+        return False
+    if sorted(re.findall(r"\d+", zh)) != sorted(re.findall(r"\d+", vi)):
+        return False
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9\-]*", zh):
+        if tok.lower() not in vi.lower():
+            return False
+    return True
+
+
 def translate(notices):
     """回傳 ({中文: 越南文}, [這次新用 AI 翻的詞])。詞庫有的直接用，其餘一次丟給 Claude。"""
     gl = {str(r["zh"]).strip(): str(r["vi"]).strip() for r in data_store.get_glossary() if str(r.get("zh", "")).strip()}
@@ -164,14 +184,23 @@ def translate(notices):
     terms = _terms_of(notices)
     todo = [(z, k) for z, k in terms if z not in gl]
     new = []
+    unsure = []
     if todo:
         hint = dict(list(gl.items())[:150])
         got = _ask_ai(todo, hint)
-        pairs = {z: str(got.get(z, "")).strip() for z, _ in todo if str(got.get(z, "")).strip()}
+        pairs = {}
+        for z, _k in todo:
+            v = str(got.get(z, "")).strip()
+            if not _valid_translation(z, v):
+                unsure.append(z)
+            else:
+                pairs[z] = v
         if pairs:
             data_store.add_glossary_ai(pairs)
             gl.update(pairs)
             new = list(pairs)
+    UNSURE.clear()
+    UNSURE.extend(unsure)
     return gl, new
 
 
@@ -182,7 +211,9 @@ def _tr(gl, text):
     if text in gl:
         return gl[text]
     pieces = [p.strip() for p in _SPLIT.split(text) if p.strip()]
-    return ", ".join(gl.get(p, p) for p in pieces) if len(pieces) > 1 else text
+    if len(pieces) > 1:
+        return ", ".join(gl.get(p) or f"⚠[CHƯA DỊCH 未翻: {p}]" for p in pieces)
+    return f"⚠[CHƯA DỊCH 未翻: {text}]" if _CJK.search(text) else text
 
 
 # ----------------------------------------------------------------- 排版
@@ -238,6 +269,8 @@ def send_discord(day, msgs, new_terms, nothing=False):
         send_discord_message(f"📣 {label} 沒有派工資料，不需要發越南文通知。")
         return
     intro = f"📣 {label} 越南文派工通知（中越對照），共 {len(msgs)} 則，請照順序複製貼到 LINE 群組："
+    if UNSURE:
+        intro += "\n⛔ AI 沒把握、沒有翻的詞（訊息裡標 ⚠ 未翻，請到網站詞庫補上後重新發送，不要直接貼給工人）：" + "、".join(UNSURE[:15])
     if new_terms:
         intro += "\n🆕 這次新翻的詞（請到網站詞庫確認）：" + "、".join(new_terms[:15])
     send_discord_message(intro)
