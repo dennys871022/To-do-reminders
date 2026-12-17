@@ -346,7 +346,7 @@ def run(now_utc, force=False):
         print(f"[對應時段] {slot_label}")
         report_type = "urgent_only" if slot_label == "13:30" else "full"
         include_tomorrow = slot.hour >= 12  # 17:00 晚報加上明日預告
-        vi_after = slot.hour >= 12          # 17:00 晚報之後，再發明天的越南文派工通知
+        vi_after = slot_label == "17:00"   # 只有 17:00 晚報之後才發明天的越南文派工通知（13:30 午間提醒不發）
         remind_days = (1,) if slot.hour >= 12 else (0,)  # 僅提醒事項：前一天 17:00 提醒「明天」、當天 08:00 提醒「今天」
 
     todos = data_store.get_todos()
