@@ -58,7 +58,7 @@ div[data-testid="stRadio"] label:hover p { color: #8B1E1E !important; }
 div[data-testid="stRadio"] label p, .stButton button p { filter: sepia(0.45) saturate(0.7); }
 """
 
-def _light(bg, card, accent, soft, text, sub):
+def _light(bg, card, accent, soft, text, sub, extra=""):
     """淺色主題範本：bg 頁面底色、card 卡片底色、accent 主色(標題／主按鈕／選取)、soft 按鈕淡底色、text 文字、sub 說明小字。"""
     return f"""
 .stApp {{ background: {bg} !important; color: {text} !important; }}
@@ -88,6 +88,7 @@ label:has(input[role="switch"]:checked) > div:first-child {{ background: {accent
 label:has(input[type="checkbox"]:not([role="switch"]):checked) > div:first-child {{ background: {accent} !important; border-color: {accent} !important; }}
 [data-testid="stPopoverButton"] {{ background: {soft} !important; border: 1px solid {soft} !important; border-radius: 10px !important; color: {text} !important; }}
 div[data-testid="stRadio"] label:hover p {{ color: {accent} !important; }}
+{extra}
 """
 
 
@@ -98,8 +99,40 @@ LAVENDER = _light("#F1ECFA", "#FBF9FE", "#7A5CC2", "#DAD0F1", "#2E2740", "#6E658
 LATTE = _light("#F2E9DF", "#FBF7F2", "#7B4B2A", "#E2D1BE", "#33261C", "#7A6756")
 MINIMAL = _light("#F3F4F6", "#FFFFFF", "#374151", "#E2E5EA", "#1F2937", "#6B7280")
 
+# ---- 圖案主題：全部是自己畫的幾何圖案(網點、速度線、星星、波浪)，不使用任何角色、標誌或作品圖 ----
+_BAR = '.stApp::before {{ content: ""; position: fixed; top: 0; left: 0; right: 0; height: 8px; z-index: 999999; background: {bg}; }}'
+
+# 黑紅漫畫風：紙張底＋紅色網點，頂端黑紅警示斜紋
+MANGA = _light("#F2EEE7", "#FBF9F5", "#C1121F", "#E6D9D0", "#1A1A1A", "#5C5650", extra=(
+    ".stApp { background-image: radial-gradient(circle, rgba(193,18,31,0.16) 1.6px, transparent 2.2px) !important; background-size: 14px 14px !important; }\n"
+    + _BAR.format(bg="repeating-linear-gradient(45deg, #111 0 10px, #C1121F 10px 20px)")))
+
+# 熱血速度線：從畫面中心放射的橘色線條，頂端橘藍條
+SPEED = _light("#FFF4E0", "#FFFBF2", "#E8590C", "#FBD7A8", "#2B1D10", "#7A6247", extra=(
+    ".stApp { background-image: repeating-conic-gradient(from 0deg at 50% 30%, rgba(255,140,0,0.13) 0deg 3deg, transparent 3deg 9deg) !important; background-attachment: fixed !important; }\n"
+    + _BAR.format(bg="linear-gradient(90deg, #E8590C 0 60%, #1C7ED6 60%)")))
+
+# 魔法少女星光：粉彩漸層＋閃爍小星點
+SPARKLE = _light("#FDEBF5", "#FFF8FC", "#D6409F", "#F6CDE6", "#3B2038", "#80607D", extra=(
+    ".stApp { background-image: radial-gradient(circle at 20% 30%, rgba(255,255,255,0.95) 2px, transparent 3px),"
+    " radial-gradient(circle at 70% 60%, rgba(255,255,255,0.9) 2.5px, transparent 3.5px),"
+    " radial-gradient(circle at 45% 85%, rgba(214,64,159,0.25) 1.5px, transparent 2.5px),"
+    " linear-gradient(160deg, #FDEBF5 0%, #E9E4FB 100%) !important; background-size: 130px 130px, 170px 170px, 90px 90px, 100% 100% !important; background-attachment: fixed !important; }\n"
+    + _BAR.format(bg="linear-gradient(90deg, #F8A5D2, #B8A4F5, #9AD8F5)")))
+
+# 和風青海波：藍色層疊波浪紋（日本傳統幾何圖案）
+WAVE = _light("#E7F0F4", "#F6FAFB", "#1D5C80", "#C6DCE6", "#1B2D38", "#587383", extra=(
+    ".stApp { background-image: repeating-radial-gradient(circle at 50% 100%, transparent 0 9px, rgba(29,92,128,0.13) 9px 11px) !important; background-size: 56px 28px !important; }\n"
+    + _BAR.format(bg="linear-gradient(90deg, #1D5C80 0 80%, #C1121F 80%)")))
+
+# 賽博夜景(淺色版)：青藍格線＋洋紅點綴
+GRID = _light("#EAF2F8", "#F8FBFE", "#0B7285", "#C7E3EA", "#12262E", "#547179", extra=(
+    ".stApp { background-image: linear-gradient(rgba(11,114,133,0.10) 1px, transparent 1px), linear-gradient(90deg, rgba(11,114,133,0.10) 1px, transparent 1px) !important; background-size: 32px 32px !important; }\n"
+    + _BAR.format(bg="linear-gradient(90deg, #0B7285 0 70%, #D6336C 70%)")))
+
 THEMES = {"石牆羊皮紙": AOT, "寶寶色": BABY, "薄荷森林": MINT, "海洋藍": OCEAN, "夕陽橘": SUNSET,
-          "薰衣草": LAVENDER, "咖啡拿鐵": LATTE, "簡約灰白": MINIMAL}
+          "薰衣草": LAVENDER, "咖啡拿鐵": LATTE, "簡約灰白": MINIMAL,
+          "黑紅漫畫網點": MANGA, "熱血速度線": SPEED, "魔法少女星光": SPARKLE, "和風青海波": WAVE, "賽博格線": GRID}
 
 DEFAULT_THEME = "石牆羊皮紙"
 
