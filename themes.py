@@ -58,7 +58,49 @@ div[data-testid="stRadio"] label:hover p { color: #8B1E1E !important; }
 div[data-testid="stRadio"] label p, .stButton button p { filter: sepia(0.45) saturate(0.7); }
 """
 
-THEMES = {"石牆羊皮紙": AOT, "寶寶色": BABY}
+def _light(bg, card, accent, soft, text, sub):
+    """淺色主題範本：bg 頁面底色、card 卡片底色、accent 主色(標題／主按鈕／選取)、soft 按鈕淡底色、text 文字、sub 說明小字。"""
+    return f"""
+.stApp {{ background: {bg} !important; color: {text} !important; }}
+header[data-testid="stHeader"] {{ background: transparent !important; }}
+.stApp p, .stApp li, .stApp label, .stApp [data-testid="stMarkdownContainer"],
+.stApp [data-testid="stWidgetLabel"] p, .stApp [data-testid="stCheckbox"] label p {{ color: {text} !important; }}
+h1, h2, h3, h4 {{ color: {accent} !important; }}
+div[data-testid="stVerticalBlockBorderWrapper"] {{ border: 1px solid {soft} !important; background: {card}; border-radius: 14px; }}
+.stButton button, .stDownloadButton button, button[kind="secondaryFormSubmit"], button[kind="primaryFormSubmit"] {{
+    border-radius: 10px; border: 1px solid {soft}; background: {soft}; color: {text} !important; }}
+.stButton button p, .stDownloadButton button p {{ color: inherit !important; }}
+.stButton button:hover, .stDownloadButton button:hover {{ border-color: {accent}; background: {accent}; color: #FFFFFF !important; }}
+button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: {accent} !important; color: #FFFFFF !important; border-color: {accent} !important; }}
+button[kind="primary"] p, button[kind="primaryFormSubmit"] p {{ color: #FFFFFF !important; }}
+div[data-testid="stAlert"] {{ border-radius: 12px; }}
+div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] * {{ color: {accent} !important; }}
+div[data-testid="stMetricLabel"], div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] p {{ color: {sub} !important; opacity: 1 !important; }}
+div[data-testid="stExpander"] details {{ border: 1px solid {soft} !important; border-radius: 12px; background: {card}; }}
+[data-testid="stDateInputField"], [data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
+[data-testid="stTextAreaRootElement"], [data-testid="stSelectbox"] div[role="group"], [data-testid="stMultiSelect"] div[role="group"],
+div[data-baseweb="select"] > div, div[data-baseweb="input"], div[data-baseweb="base-input"], div[data-baseweb="textarea"] {{
+    background: {card} !important; border: 1px solid {soft} !important; border-radius: 10px !important; }}
+.stApp input[type="text"], .stApp input[type="number"], .stApp input[type="search"], .stApp textarea {{ background: transparent !important; color: {text} !important; }}
+label[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {{ background: {accent} !important; border-color: {accent} !important; }}
+label[data-baseweb="radio"] > div:first-child {{ border-color: {accent} !important; }}
+label:has(input[role="switch"]:checked) > div:first-child {{ background: {accent} !important; }}
+label:has(input[type="checkbox"]:not([role="switch"]):checked) > div:first-child {{ background: {accent} !important; border-color: {accent} !important; }}
+[data-testid="stPopoverButton"] {{ background: {soft} !important; border: 1px solid {soft} !important; border-radius: 10px !important; color: {text} !important; }}
+div[data-testid="stRadio"] label:hover p {{ color: {accent} !important; }}
+"""
+
+
+MINT = _light("#EAF5EE", "#F8FCF9", "#2E7D5B", "#CDE6D6", "#22332A", "#5B6F63")
+OCEAN = _light("#E8F2FA", "#F7FBFE", "#1E6FA8", "#C9E0F2", "#1F2F3D", "#587084")
+SUNSET = _light("#FFF1E3", "#FFFAF4", "#D9661F", "#F9D6B3", "#3A2A1E", "#7D6552")
+LAVENDER = _light("#F1ECFA", "#FBF9FE", "#7A5CC2", "#DAD0F1", "#2E2740", "#6E6585")
+LATTE = _light("#F2E9DF", "#FBF7F2", "#7B4B2A", "#E2D1BE", "#33261C", "#7A6756")
+MINIMAL = _light("#F3F4F6", "#FFFFFF", "#374151", "#E2E5EA", "#1F2937", "#6B7280")
+
+THEMES = {"石牆羊皮紙": AOT, "寶寶色": BABY, "薄荷森林": MINT, "海洋藍": OCEAN, "夕陽橘": SUNSET,
+          "薰衣草": LAVENDER, "咖啡拿鐵": LATTE, "簡約灰白": MINIMAL}
+
 DEFAULT_THEME = "石牆羊皮紙"
 
 
