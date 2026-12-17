@@ -223,28 +223,35 @@ def _sort_key(wid):
 
 
 def build(day):
-    """回傳 (標題, [每位移工一段], 新機器翻譯的詞)。"""
+    """回傳 (標題, [每個工作一段], 新機器翻譯的詞)。
+    改成「依工作分組」：同一件事的移工工號併在一起，整份很短，通常一則 Discord 訊息就放得下，一鍵就能複製。"""
     notices = collect(day)
     head = (f"📋 PHÂN CÔNG NGÀY {day.day:02d}/{day.month:02d} ({WEEKDAY_VI[day.weekday()]})\n"
             f"   派工 {day.month}/{day.day}（週{WEEKDAY_ZH[day.weekday()]}）")
     if not notices:
         return head, [], []
     gl, new = translate(notices)
+    jobs = {}
+    for wid, lst in notices.items():
+        for it in lst:
+            key = (it["task"], tuple(it["shifts"]), it["location"], it["time"], it["engineer"])
+            jobs.setdefault(key, {"it": it, "workers": []})["workers"].append(wid)
+    def jkey(k):
+        sh = k[1]
+        return (min((SHIFT_ORDER.index(s) for s in sh), default=-1), k[0])
     blocks = []
-    for wid in sorted(notices, key=_sort_key):
-        lines = [f"▶ Số 工號 {wid}"]
-        for it in notices[wid]:
-            when = " + ".join(SHIFT_LABEL[s] for s in it["shifts"]) or ALL_DAY_LABEL
-            lines.append(f"• {when}")
-            lines.append(f"  VI: {_tr(gl, it['task'])}")
-            lines.append(f"  中: {it['task']}")
-            if it["location"]:
-                loc = _tr(gl, it["location"])
-                lines.append(f"  📍 {loc}" if loc == it["location"] else f"  📍 {loc} / {it['location']}")
-            if it["time"]:
-                lines.append(f"  🕖 {it['time']}")
-            if it["engineer"]:
-                lines.append(f"  👤 Giao việc 指派: {_tr(gl, it['engineer'])} / {it['engineer']}")
+    for i, key in enumerate(sorted(jobs, key=jkey), 1):
+        it, wids = jobs[key]["it"], sorted(jobs[key]["workers"], key=_sort_key)
+        when = " + ".join(SHIFT_LABEL[s] for s in it["shifts"]) or ALL_DAY_LABEL
+        lines = [f"{i}. {_tr(gl, it['task'])}", f"   中: {it['task']}", f"   🕐 {when}"]
+        if it["time"]:
+            lines[-1] += f"  ⏰ {it['time']}"
+        lines.append(f"   👷 Số 工號: {', '.join(wids)}")
+        if it["location"]:
+            loc = _tr(gl, it["location"])
+            lines.append(f"   📍 {loc}" if loc == it["location"] else f"   📍 {loc} / {it['location']}")
+        if it["engineer"]:
+            lines.append(f"   👤 Giao việc 指派: {_tr(gl, it['engineer'])} / {it['engineer']}")
         blocks.append("\n".join(lines))
     return head, blocks, new
 

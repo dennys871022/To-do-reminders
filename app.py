@@ -1092,9 +1092,10 @@ def render_vi_notice_panel():
                                  + ("：" + "、".join(notice_vi.UNSURE[:15]) if notice_vi.UNSURE else ""))
                     if pv["new"]:
                         st.warning("這些詞是 AI 新翻的，請看一下有沒有翻錯（可到下面詞庫修改）：" + "、".join(pv["new"][:20]))
-                    st.caption(f"共 {len(msgs)} 則，右上角的圖示可一鍵複製")
-                    for m in msgs:
-                        st.code(m, language=None)
+                    st.caption("👇 右上角的圖示＝一鍵複製整份（中越對照），直接貼到 LINE 群組。")
+                    st.code("\n\n".join(msgs), language=None)
+                    if len(msgs) > 1:
+                        st.caption(f"（內容較長，發到 Discord 時會分成 {len(msgs)} 則，每則也各有複製鍵。）")
                     if c2.button("📤 發送到 Discord", key="vi_send_btn"):
                         try:
                             notice_vi.send_discord(day, msgs, pv["new"])
