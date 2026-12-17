@@ -226,10 +226,9 @@ def _cap(s):
     return s[:1].upper() + s[1:]
 
 
-def build(day, layout="worker"):
-    """回傳 (標題, [一段一段], 新機器翻譯的詞)。
-    layout="worker"（預設，給移工看）：一位移工一段——「我是幾號、今天做什麼」，同一人的所有工作列在一起。
-    layout="job"（給工程師看）：依工作分組，同一件事的工號併在一起。"""
+def build(day):
+    """回傳 (標題, [一位移工一段], 新機器翻譯的詞)。
+    給移工看：「我是幾號、今天做什麼」，同一人當天的所有工作列在一起。"""
     notices = collect(day)
     head = (f"📋 PHÂN CÔNG NGÀY {day.day:02d}/{day.month:02d} ({WEEKDAY_VI[day.weekday()]})\n"
             f"   派工 {day.month}/{day.day}（週{WEEKDAY_ZH[day.weekday()]}）")
@@ -251,20 +250,6 @@ def build(day, layout="worker"):
         return lines
 
     blocks = []
-    if layout == "job":
-        jobs = {}
-        for wid, lst in notices.items():
-            for it in lst:
-                key = (it["task"], tuple(it["shifts"]), it["location"], it["time"], it["engineer"])
-                jobs.setdefault(key, {"it": it, "workers": []})["workers"].append(wid)
-        def jkey(k):
-            return (min((SHIFT_ORDER.index(x) for x in k[1]), default=-1), k[0])
-        for i, key in enumerate(sorted(jobs, key=jkey), 1):
-            lines = job_lines(jobs[key]["it"], f"{i}. ", 3)
-            lines.insert(3, f"   👷 Số 工號: {', '.join(sorted(jobs[key]['workers'], key=_sort_key))}")
-            blocks.append("\n".join(lines))
-        return head, blocks, new
-
     for wid in sorted(notices, key=_sort_key):
         lst = notices[wid]
         lines = [f"▶ Số 工號 {wid}"]

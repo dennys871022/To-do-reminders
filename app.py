@@ -1076,17 +1076,13 @@ def render_vi_notice_panel():
                        "內容是中文＋越南文＋地點＋指派人，移工只用工號。"
                        "💡 派工事項請打重點、越短越好（例如「清淤泥」「樁頭修補」），翻出來移工才看得懂。")
             day = st.date_input("派工日期", value=notice_vi.tomorrow(), key="vi_notice_day")
-            layout_label = st.radio("版面", ["依移工（給移工看：我是幾號、今天做什麼）", "依工作（給工程師看：這件事誰做）"],
-                                    key="vi_layout", horizontal=True)
-            layout = "worker" if layout_label.startswith("依移工") else "job"
             c1, c2 = st.columns(2)
             if c1.button("🔍 產生預覽", key="vi_preview_btn"):
                 with st.spinner("AI 翻譯中…(約 10~30 秒)"):
-                    head, blocks, new = notice_vi.build(day, layout)
-                st.session_state["vi_preview"] = {"day": day.isoformat(), "head": head, "blocks": blocks, "new": new,
-                                                  "layout": layout}
+                    head, blocks, new = notice_vi.build(day)
+                st.session_state["vi_preview"] = {"day": day.isoformat(), "head": head, "blocks": blocks, "new": new}
             pv = st.session_state.get("vi_preview")
-            if pv and pv["day"] == day.isoformat() and pv.get("layout") == layout:
+            if pv and pv["day"] == day.isoformat():
                 if not pv["blocks"]:
                     st.info("這一天沒有派工資料。")
                 else:
