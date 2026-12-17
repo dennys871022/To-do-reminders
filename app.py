@@ -1121,7 +1121,7 @@ def render_vi_notice_panel():
                     data_store.save_glossary(out)
                     st.success("已儲存。")
     except Exception as e:
-        st.caption(f"（越南文通知暫時無法使用：{type(e).__name__}）")
+        st.error(f"越南文通知失敗：{type(e).__name__}：{str(e)[:400]}")
 
 
 def render_dispatch_tab():
