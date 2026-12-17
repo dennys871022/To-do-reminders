@@ -243,7 +243,9 @@ def build(day):
     for i, key in enumerate(sorted(jobs, key=jkey), 1):
         it, wids = jobs[key]["it"], sorted(jobs[key]["workers"], key=_sort_key)
         when = " + ".join(SHIFT_LABEL[s] for s in it["shifts"]) or ALL_DAY_LABEL
-        lines = [f"{i}. {_tr(gl, it['task'])}", f"   中: {it['task']}", f"   🕐 {when}"]
+        vi_task = _tr(gl, it["task"])
+        vi_task = vi_task[:1].upper() + vi_task[1:]   # 句首大寫，看起來整齊
+        lines = [f"{i}. {vi_task}", f"   中: {it['task']}", f"   🕐 {when}"]
         if it["time"]:
             lines[-1] += f"  ⏰ {it['time']}"
         lines.append(f"   👷 Số 工號: {', '.join(wids)}")
