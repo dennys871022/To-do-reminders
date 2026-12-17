@@ -222,38 +222,54 @@ def _sort_key(wid):
     return (0, int(m.group(1)), wid) if m else (1, 0, wid)
 
 
-def build(day):
-    """回傳 (標題, [每個工作一段], 新機器翻譯的詞)。
-    改成「依工作分組」：同一件事的移工工號併在一起，整份很短，通常一則 Discord 訊息就放得下，一鍵就能複製。"""
+def _cap(s):
+    return s[:1].upper() + s[1:]
+
+
+def build(day, layout="worker"):
+    """回傳 (標題, [一段一段], 新機器翻譯的詞)。
+    layout="worker"（預設，給移工看）：一位移工一段——「我是幾號、今天做什麼」，同一人的所有工作列在一起。
+    layout="job"（給工程師看）：依工作分組，同一件事的工號併在一起。"""
     notices = collect(day)
     head = (f"📋 PHÂN CÔNG NGÀY {day.day:02d}/{day.month:02d} ({WEEKDAY_VI[day.weekday()]})\n"
             f"   派工 {day.month}/{day.day}（週{WEEKDAY_ZH[day.weekday()]}）")
     if not notices:
         return head, [], []
     gl, new = translate(notices)
-    jobs = {}
-    for wid, lst in notices.items():
-        for it in lst:
-            key = (it["task"], tuple(it["shifts"]), it["location"], it["time"], it["engineer"])
-            jobs.setdefault(key, {"it": it, "workers": []})["workers"].append(wid)
-    def jkey(k):
-        sh = k[1]
-        return (min((SHIFT_ORDER.index(s) for s in sh), default=-1), k[0])
-    blocks = []
-    for i, key in enumerate(sorted(jobs, key=jkey), 1):
-        it, wids = jobs[key]["it"], sorted(jobs[key]["workers"], key=_sort_key)
+
+    def job_lines(it, num, indent):
         when = " + ".join(SHIFT_LABEL[s] for s in it["shifts"]) or ALL_DAY_LABEL
-        vi_task = _tr(gl, it["task"])
-        vi_task = vi_task[:1].upper() + vi_task[1:]   # 句首大寫，看起來整齊
-        lines = [f"{i}. {vi_task}", f"   中: {it['task']}", f"   🕐 {when}"]
         if it["time"]:
-            lines[-1] += f"  ⏰ {it['time']}"
-        lines.append(f"   👷 Số 工號: {', '.join(wids)}")
+            when += f" ⏰ {it['time']}"
+        pad = " " * indent
+        lines = [f"{num}{_cap(_tr(gl, it['task']))}", f"{pad}中: {it['task']}", f"{pad}🕐 {when}"]
         if it["location"]:
             loc = _tr(gl, it["location"])
-            lines.append(f"   📍 {loc}" if loc == it["location"] else f"   📍 {loc} / {it['location']}")
+            lines.append(f"{pad}📍 {loc}" if loc == it["location"] else f"{pad}📍 {loc} / {it['location']}")
         if it["engineer"]:
-            lines.append(f"   👤 Giao việc 指派: {_tr(gl, it['engineer'])} / {it['engineer']}")
+            lines.append(f"{pad}👤 Giao việc 指派: {_tr(gl, it['engineer'])} / {it['engineer']}")
+        return lines
+
+    blocks = []
+    if layout == "job":
+        jobs = {}
+        for wid, lst in notices.items():
+            for it in lst:
+                key = (it["task"], tuple(it["shifts"]), it["location"], it["time"], it["engineer"])
+                jobs.setdefault(key, {"it": it, "workers": []})["workers"].append(wid)
+        def jkey(k):
+            return (min((SHIFT_ORDER.index(x) for x in k[1]), default=-1), k[0])
+        for i, key in enumerate(sorted(jobs, key=jkey), 1):
+            lines = job_lines(jobs[key]["it"], f"{i}. ", 3)
+            lines.insert(3, f"   👷 Số 工號: {', '.join(sorted(jobs[key]['workers'], key=_sort_key))}")
+            blocks.append("\n".join(lines))
+        return head, blocks, new
+
+    for wid in sorted(notices, key=_sort_key):
+        lst = notices[wid]
+        lines = [f"▶ Số 工號 {wid}"]
+        for i, it in enumerate(lst, 1):
+            lines.extend(job_lines(it, f" {i}) ", 4))
         blocks.append("\n".join(lines))
     return head, blocks, new
 
