@@ -130,9 +130,18 @@ GRID = _light("#EAF2F8", "#F8FBFE", "#0B7285", "#C7E3EA", "#12262E", "#547179", 
     ".stApp { background-image: linear-gradient(rgba(11,114,133,0.10) 1px, transparent 1px), linear-gradient(90deg, rgba(11,114,133,0.10) 1px, transparent 1px) !important; background-size: 32px 32px !important; }\n"
     + _BAR.format(bg="linear-gradient(90deg, #0B7285 0 70%, #D6336C 70%)")))
 
+# 電鋸工業風：粗黑紅配色＋頂端鋸齒邊＋交叉斜線紙紋（全部是自己畫的幾何圖案）
+SAW = _light("#EFE9E1", "#FAF7F2", "#B3001B", "#E4D6CB", "#111111", "#57504A", extra=(
+    ".stApp { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.045) 0 1px, transparent 1px 7px),"
+    " repeating-linear-gradient(-45deg, rgba(179,0,27,0.05) 0 1px, transparent 1px 9px) !important; }\n"
+    ".stApp::before { content: \"\"; position: fixed; top: 0; left: 0; right: 0; height: 16px; z-index: 999999;"
+    " background: conic-gradient(from -45deg at bottom, transparent, #B3001B 1deg 89deg, transparent 90deg) 0 0 / 22px 100% repeat-x, #111111;"
+    " border-bottom: 3px solid #111111; }\n"
+    "h1, h2, h3, h4 { text-transform: none; letter-spacing: 0.04em; text-shadow: 2px 2px 0 rgba(17,17,17,0.12); }\n"))
+
 THEMES = {"石牆羊皮紙": AOT, "寶寶色": BABY, "薄荷森林": MINT, "海洋藍": OCEAN, "夕陽橘": SUNSET,
           "薰衣草": LAVENDER, "咖啡拿鐵": LATTE, "簡約灰白": MINIMAL,
-          "黑紅漫畫網點": MANGA, "熱血速度線": SPEED, "魔法少女星光": SPARKLE, "和風青海波": WAVE, "賽博格線": GRID}
+          "黑紅漫畫網點": MANGA, "熱血速度線": SPEED, "魔法少女星光": SPARKLE, "和風青海波": WAVE, "賽博格線": GRID, "電鋸工業風": SAW}
 
 DEFAULT_THEME = "石牆羊皮紙"
 
