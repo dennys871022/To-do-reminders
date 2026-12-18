@@ -792,7 +792,7 @@ def render_worker_week_tab():
             off = bool(data_store.absent_workers_on([a for a in absences if a["worker"] == w], ds_, ds_))
             text = ""
             if off:
-                text = "🏖️休" + ("（⚠️已排班：" + "、".join(tasks) + "）" if tasks else "")
+                text = "🏖️休"  # 休假優先：就算先前已排了長期派工，休假那天也只顯示「休」
             elif tasks or rewards_:
                 text = "、".join(tasks + rewards_)
             row[f"{d.month}/{d.day}（{wd[d.weekday()]}）"] = text
@@ -1787,7 +1787,7 @@ def render_hours_tab():
             rows.append({"工號": wid, "姓名": n, "打卡": punch,
                          "加班": f"＋{work_hours._num(ot)}H" if h is not None and ot else ("" if h is None else "－"),
                          "實際工時": h, "獎勵時數": r_map.get(wid) or None,
-                         "派工": "、".join(assigned.get((ds, wid), []) + reward_txt.get((ds, wid), [])),
+                         "派工": "" if w in absent else "、".join(assigned.get((ds, wid), []) + reward_txt.get((ds, wid), [])),
                          "備註": "休假／回國" if w in absent else ("" if h is not None else "尚無工時")})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         missing = [r["姓名"] for r in rows if r["實際工時"] is None and r["備註"] == "尚無工時"]
