@@ -760,8 +760,8 @@ def render_worker_week_tab():
     day_s = [d.isoformat() for d in days]
 
     todos_by_id = {t["id"]: t for t in data_store.get_todos()}
-    dispatches = data_store.get_dispatches()
     absences = data_store.get_absences()
+    dispatches = data_store.split_dispatches_by_absence(data_store.get_dispatches(), absences)  # 休假優先：休假那幾天自動暫停
     workers = data_store.get_options("worker")
 
     reward_txt = _reward_labels(days[0], days[-1])
@@ -1133,7 +1133,7 @@ def render_dispatch_tab():
 
     todos = data_store.get_todos()
     todos_by_id = {t["id"]: t for t in todos}
-    dispatches = data_store.get_dispatches()
+    dispatches = data_store.get_effective_dispatches()  # 休假優先：長期派工遇到休假那幾天自動暫停、分段計算
 
     def _d_in_range(d):
         try:
@@ -1384,8 +1384,8 @@ def render_history_tab():
         _render_history_admin()
         return
 
-    dispatches_by_todo = {k: list(v) for k, v in data_store.get_dispatches_by_todo().items()}  # 一次分好組
-    for d in archived_dispatches:
+    dispatches_by_todo = {k: list(v) for k, v in data_store.get_effective_dispatches_by_todo().items()}  # 一次分好組（已扣掉休假）
+    for d in data_store.split_dispatches_by_absence(archived_dispatches, data_store.get_absences()):
         dispatches_by_todo.setdefault(d["todo_id"], []).append(d)
 
     rows = []
@@ -1492,7 +1492,7 @@ def _assignment_labels(start, end, partial_only=False):
     partial_only=True 時只收有指定時段的派工（整天的不收）。"""
     todos_by_id = {t["id"]: t for t in data_store.get_todos()}
     out = {}
-    for d in data_store.get_dispatches():
+    for d in data_store.get_effective_dispatches():
         t = todos_by_id.get(d["todo_id"])
         s_, e_ = _safe_date(d.get("start_date")), _safe_date(d.get("end_date"))
         if t is None or not s_ or not e_ or e_ < start or s_ > end:

@@ -606,6 +606,60 @@ def shift_suffix(shift_str):
     return f"（{j}）" if j else ""
 
 
+def split_dispatches_by_absence(dispatches, absences):
+    """休假優先：長期（例如一整個月）的例行派工遇到某位移工休假時，系統自動把那幾天的工作「暫停」，
+    把派工紀錄拆成好幾段來算——休假那幾天不含該移工，前後照常。
+    只用在「顯示與計算」（週表、總表、工時派工欄、提醒、人日），試算表裡的原始派工紀錄不動，
+    所以休假取消或改日期之後，派工會自動恢復。整段都沒人（全部休假）的區段會直接略過。"""
+    by_worker = {}
+    for a in absences:
+        if a.get("worker"):
+            by_worker.setdefault(a["worker"], []).append(a)
+    if not by_worker:
+        return list(dispatches)
+    out = []
+    for d in dispatches:
+        ws = split_workers(d.get("workers", ""))
+        try:
+            s_, e_ = date.fromisoformat(d["start_date"]), date.fromisoformat(d["end_date"])
+        except (ValueError, TypeError, KeyError):
+            out.append(d)
+            continue
+        if not any(w in by_worker for w in ws) or (e_ - s_).days > 400:
+            out.append(d)
+            continue
+        segs, cur = [], None
+        for i in range((e_ - s_).days + 1):
+            ds = (s_ + timedelta(days=i)).isoformat()
+            present = tuple(w for w in ws if not any(
+                absence_hits(a, ds, ds) for a in by_worker.get(w, []) if a.get("start_date") and a.get("end_date")))
+            if cur and cur[2] == present:
+                cur[1] = ds
+            else:
+                cur = [ds, ds, present]
+                segs.append(cur)
+        for a_, b_, pw in segs:
+            if pw:
+                out.append(dict(d, start_date=a_, end_date=b_, workers=join_workers(pw)))
+    return out
+
+
+def get_effective_dispatches():
+    """扣掉休假之後的派工紀錄（見 split_dispatches_by_absence）。只供顯示／計算用，不要拿去編輯或刪除。"""
+    return split_dispatches_by_absence(get_dispatches(), get_absences())
+
+
+def get_effective_dispatches_for_todo(todo_id):
+    return [d for d in get_effective_dispatches() if d["todo_id"] == todo_id]
+
+
+def get_effective_dispatches_by_todo():
+    grouped = {}
+    for d in get_effective_dispatches():
+        grouped.setdefault(d["todo_id"], []).append(d)
+    return grouped
+
+
 def get_dispatches_for_todo(todo_id):
     return [d for d in get_dispatches() if d["todo_id"] == todo_id]
 

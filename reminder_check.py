@@ -67,7 +67,7 @@ def _workers_on(todo_id, day):
     """這筆事項「那一天」有效的派工紀錄裡，指派了哪些移工（跨好幾筆派工紀錄會合併去重）。"""
     today = day
     workers = set()
-    for d in data_store.get_dispatches_for_todo(todo_id):
+    for d in data_store.get_effective_dispatches_for_todo(todo_id):
         try:
             ds = date_cls.fromisoformat(d["start_date"])
             de = date_cls.fromisoformat(d["end_date"])
@@ -80,7 +80,7 @@ def _workers_on(todo_id, day):
 
 def _day_recs(todo_id, day):
     out = []
-    for d in data_store.get_dispatches_for_todo(todo_id):
+    for d in data_store.get_effective_dispatches_for_todo(todo_id):
         try:
             if date_cls.fromisoformat(d["start_date"]) <= day <= date_cls.fromisoformat(d["end_date"]):
                 out.append(d)
